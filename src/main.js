@@ -14,13 +14,13 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPr
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
-renderer.xr.setFoveation(0.5);
+renderer.xr.setFoveation(1.0);
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -56,6 +56,11 @@ game.load(Number.isFinite(startLevel) ? startLevel : 0);
 
 // ---------- Locomotion (controllers) ----------
 const loco = { snapReady: { left: true, right: true } };
+const _head = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
+function clampRig() {
+  rig.position.x = THREE.MathUtils.clamp(rig.position.x, -4, 4);
+  rig.position.z = THREE.MathUtils.clamp(rig.position.z, -4, 4);
+}
 function locomotion(dt) {
   for (const m of xrInput.manipulators) {
     if (!m.active || m.mode !== 'controller') continue;
@@ -65,22 +70,25 @@ function locomotion(dt) {
       if (Math.abs(sx) > 0.7 && loco.snapReady.right) {
         loco.snapReady.right = false;
         const angle = -Math.sign(sx) * Math.PI / 6;
-        const head = new THREE.Vector3();
-        renderer.xr.getCamera().getWorldPosition(head);
-        rig.position.sub(head).applyAxisAngle(new THREE.Vector3(0, 1, 0), angle).add(head);
+        // `camera` is the rig child that three updates from the XR head pose, so its
+        // world position includes the rig transform (the XR ArrayCamera does not).
+        camera.getWorldPosition(_head);
+        rig.position.sub(_head).applyAxisAngle(_up, angle).add(_head);
         rig.rotation.y += angle;
+        clampRig();
+        // Hands jump in world space: don't let the jump count as hand velocity.
+        for (const mm of xrInput.manipulators) { mm.history.length = 0; mm.velocity.set(0, 0, 0); mm.angularVelocity.set(0, 0, 0); }
+        poke.teleportAll();
       } else if (Math.abs(sx) < 0.3) loco.snapReady.right = true;
     } else if (m.side === 'left') {
       if (Math.hypot(sx, sy) > 0.15) {
-        const xrCam = renderer.xr.getCamera();
-        const fwd = new THREE.Vector3();
-        xrCam.getWorldDirection(fwd);
-        fwd.y = 0; fwd.normalize();
-        const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-        const move = fwd.multiplyScalar(-sy).add(right.multiplyScalar(sx)).multiplyScalar(1.4 * dt);
-        rig.position.add(move);
-        rig.position.x = THREE.MathUtils.clamp(rig.position.x, -4, 4);
-        rig.position.z = THREE.MathUtils.clamp(rig.position.z, -4, 4);
+        const fwd = camera.getWorldDirection(_fwd);
+        fwd.y = 0;
+        if (fwd.lengthSq() < 1e-6) continue;
+        fwd.normalize();
+        _right.set(-fwd.z, 0, fwd.x);
+        rig.position.addScaledVector(fwd, -sy * 1.4 * dt).addScaledVector(_right, sx * 1.4 * dt);
+        clampRig();
       }
     }
     if (m.buttons.aStarted) game.reset();
@@ -147,6 +155,16 @@ async function startSession(mode) {
 
 function onSessionEnd() {
   currentSession = null;
+  // Drop anything still held by XR hands so it doesn't hang in mid-air.
+  for (const m of xrInput.manipulators) {
+    if (m.held) grab.release(m, false);
+    m.history.length = 0;
+    m.velocity.set(0, 0, 0);
+    m.angularVelocity.set(0, 0, 0);
+  }
+  rig.position.set(0, 0, 0);
+  rig.rotation.set(0, 0, 0);
+  camera.rotation.set(0, 0, 0);
   mixedReality = false;
   world.setMixedReality(false);
   scene.background = background;
@@ -193,8 +211,10 @@ function frame(timestamp) {
   let manips;
   let clickRay = null;
   if (inXR) {
-    xrInput.update(time);
+    // Move the rig first so this frame's hand poses already include it.
     locomotion(dt);
+    rig.updateMatrixWorld(true);
+    xrInput.update(time);
     manips = xrInput.manipulators;
   } else {
     desktop.update(dt, time);
@@ -231,11 +251,22 @@ function updateRayVisuals() {
   }
 }
 
+// Compile shaders of objects that start hidden (confetti, hand joints, MR shadow
+// catcher) up front, so they don't cause a hitch the first time they appear.
+function warmUpShaders() {
+  const hidden = [];
+  scene.traverse(o => { if ((o.isMesh || o.isPoints) && !o.visible) { hidden.push(o); o.visible = true; } });
+  for (const m of xrInput.worldVisuals) if (m.isInstancedMesh && m.count === 0) m.count = 1;
+  try { renderer.compile(scene, camera); } catch (e) { /* best effort */ }
+  for (const o of hidden) o.visible = false;
+}
+warmUpShaders();
+
 if (!TEST_MODE) renderer.setAnimationLoop(frame);
 
 // ---------- Test harness (used by automated tests) ----------
 window.__game = {
-  game, physics, grab, THREE,
+  game, physics, grab, THREE, camera, desktop,
   levels: game.levels,
   load: (i) => game.load(i),
   /** Run the simulation headlessly for `seconds` (no input). */

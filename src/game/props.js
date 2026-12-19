@@ -174,9 +174,12 @@ export class Props {
     const e = this.makeDynamic(body, mesh, { grabbable, kind });
     e.radius = radius;
     if (bouncy) {
-      const bm = new CANNON.Material('bouncy');
-      this.physics.world.addContactMaterial(new CANNON.ContactMaterial(bm, this.physics.material, { friction: 0.4, restitution: 0.8 }));
-      body.material = bm;
+      // Shared across levels so repeated loads don't leak contact materials.
+      if (!this.physics.bouncy) {
+        this.physics.bouncy = new CANNON.Material('bouncy');
+        this.physics.world.addContactMaterial(new CANNON.ContactMaterial(this.physics.bouncy, this.physics.material, { friction: 0.4, restitution: 0.8 }));
+      }
+      body.material = this.physics.bouncy;
     }
     return e;
   }
@@ -515,6 +518,15 @@ export class Props {
     const b = e.body;
     e.floorTime = 0;
     b.position.copy(e.spawnPos);
+    // If something now sits on the spawn spot, drop the object in from above instead.
+    b.quaternion.copy(e.spawnQuat);
+    for (let tries = 0; tries < 8; tries++) {
+      b.aabbNeedsUpdate = true;
+      b.updateAABB();
+      const blocker = this.dynamics.find(o => o !== e && (o.body.updateAABB(), b.aabb.overlaps(o.body.aabb)));
+      if (!blocker) break;
+      b.position.y = blocker.body.aabb.upperBound.y + (b.position.y - b.aabb.lowerBound.y) + 0.01;
+    }
     b.quaternion.copy(e.spawnQuat);
     b.velocity.set(0, 0, 0);
     b.angularVelocity.set(0, 0, 0);

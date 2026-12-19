@@ -12,6 +12,9 @@ export class TextPanel {
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 4;
+    // Seen at near-constant distance: skip the mip chain so text updates are cheap.
+    this.texture.generateMipmaps = false;
+    this.texture.minFilter = THREE.LinearFilter;
     const mat = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, toneMapped: false });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
     this.mesh.renderOrder = 10;

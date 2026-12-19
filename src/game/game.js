@@ -169,11 +169,14 @@ export class Game {
       let touching = false;
       btn.group.updateMatrixWorld();
       for (const m of manips) {
-        if (!m.active || m.mode === 'mouse' || m.held) continue;
+        if (!m.active || m.tracked === false || m.mode === 'mouse' || m.held) continue;
         tmp.copy(m.tip);
         btn.group.worldToLocal(tmp);
         const r = Math.hypot(tmp.x, tmp.z);
-        if (r < btn.radius + m.tipRadius && tmp.y < 0.05 + m.tipRadius && tmp.y > -0.01) touching = true;
+        const inside = r < btn.radius + m.tipRadius && tmp.y < 0.05 + m.tipRadius;
+        // Start a press only near the cap; once pressed, stay latched however deep
+        // the finger goes (fingers pass through geometry) until it leaves the column.
+        if (inside && (btn.pressed ? tmp.y > -0.3 : tmp.y > -0.01)) touching = true;
       }
       if (touching && !btn.pressed) btn.press();
       btn.pressed = touching;

@@ -42,14 +42,23 @@ export class GrabSystem {
     this.grabbables.add(body);
   }
 
+  /** Forget a hold without throwing (level teardown etc.). */
+  dropHold(hold) {
+    hold.manip.held = null;
+    hold.manip.pokeEnabled = true;
+    hold.manip.hovered = null;
+    hold.body.allowSleep = hold.prevSleep;
+    this.holds.delete(hold.body);
+  }
+
   remove(body) {
     this.grabbables.delete(body);
     const hold = this.holds.get(body);
-    if (hold) { hold.manip.held = null; this.holds.delete(body); }
+    if (hold) this.dropHold(hold);
   }
 
   clear() {
-    for (const hold of this.holds.values()) hold.manip.held = null;
+    for (const hold of [...this.holds.values()]) this.dropHold(hold);
     this.holds.clear();
     this.grabbables.clear();
   }
@@ -107,7 +116,7 @@ export class GrabSystem {
   update(manips, dt) {
     this.time += dt;
     for (const manip of manips) {
-      if (!manip.active) {
+      if (!manip.active || manip.tracked === false) {
         if (manip.held) this.release(manip, false);
         this.setHover(manip, null);
         continue;
@@ -216,7 +225,9 @@ export class GrabSystem {
     manip.pokeEnabled = true;
     if (hold) body.allowSleep = hold.prevSleep;
     if (throwIt) {
-      const v = manip.velocity.clone();
+      // Velocity of the object's centre = hand velocity + ω × r (r: hand → centre).
+      const r = new THREE.Vector3(body.position.x, body.position.y, body.position.z).sub(manip.position);
+      const v = manip.velocity.clone().add(new THREE.Vector3().crossVectors(manip.angularVelocity, r));
       if (v.length() > MAX_THROW_SPEED) v.setLength(MAX_THROW_SPEED);
       // Blend the physically-tracked velocity with the hand's smoothed velocity.
       body.velocity.set(
@@ -224,8 +235,9 @@ export class GrabSystem {
         body.velocity.y * 0.3 + v.y * 0.7,
         body.velocity.z * 0.3 + v.z * 0.7,
       );
-      const w = manip.angularVelocity;
-      if (w.length() < 30) body.angularVelocity.set(w.x, w.y, w.z);
+      const w = manip.angularVelocity.clone();
+      if (w.length() > 30) w.setLength(30);
+      body.angularVelocity.set(w.x, w.y, w.z);
     }
     manip.pulse(0.25, 20);
     this.emit('release', body, manip);
@@ -302,6 +314,7 @@ export class PokeSystem {
         shape: new CANNON.Sphere(m.tipRadius),
         collisionFilterGroup: GROUP.POKE,
         collisionFilterMask: GROUP.DYNAMIC,
+        allowSleep: false, // a sleeping kinematic body would stop following the finger
       });
       body.position.set(0, -10, 0);
       body.collisionResponse = false;
@@ -309,6 +322,11 @@ export class PokeSystem {
       this.physics.add(body);
       this.bodies.set(m, body);
     }
+  }
+
+  /** Make every poke body jump (not sweep) to its next target, e.g. after a snap turn. */
+  teleportAll() {
+    for (const body of this.bodies.values()) body.collisionResponse = false;
   }
 
   /** Re-add bodies after the physics world was cleared. */
@@ -320,13 +338,14 @@ export class PokeSystem {
 
   drive(h) {
     for (const [m, body] of this.bodies) {
-      const on = m.active && m.pokeEnabled && !m.held && m.mode !== 'mouse';
+      const on = m.active && m.tracked !== false && m.pokeEnabled && !m.held && m.mode !== 'mouse';
       if (!on) {
         body.collisionResponse = false;
         body.velocity.set(0, 0, 0);
         body.position.set(0, -10, 0);
         continue;
       }
+      body.wakeUp();
       const t = m.tip;
       const dx = t.x - body.position.x, dy = t.y - body.position.y, dz = t.z - body.position.z;
       if (!body.collisionResponse || dx * dx + dy * dy + dz * dz > 0.25 * 0.25) {

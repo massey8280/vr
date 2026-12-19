@@ -21,6 +21,7 @@ export class Manipulator {
     this.mode = 'none'; // 'controller' | 'hand' | 'mouse' | 'none'
     this.side = 'none';
     this.active = false;
+    this.tracked = false; // pose currently valid (false while hand/controller tracking is lost)
     this.position = new THREE.Vector3(); // grab point
     this.quaternion = new THREE.Quaternion(); // grab orientation
     this.tip = new THREE.Vector3(); // poke point
@@ -166,6 +167,7 @@ export class XRInput {
     for (const slot of this.slots) {
       const { manip, source, targetRay, grip, hand, visuals } = slot;
       if (!source) {
+        manip.tracked = false;
         visuals.ctrlVisual.visible = false;
         visuals.jointMesh.visible = false;
         visuals.rayLine.visible = false;
@@ -183,6 +185,16 @@ export class XRInput {
       manip.rayValid = targetRay.visible !== false;
 
       if (manip.mode === 'controller') {
+        if (grip.visible === false) {
+          // Grip pose lost: park this controller (no poking, no stale button presses).
+          if (manip.tracked) manip.history.length = 0;
+          manip.tracked = false;
+          visuals.ctrlVisual.visible = false;
+          manip.setGrab(false);
+          continue;
+        }
+        if (!manip.tracked) manip.history.length = 0;
+        manip.tracked = true;
         visuals.ctrlVisual.visible = true;
         visuals.jointMesh.visible = false;
         grip.updateMatrixWorld(true);
@@ -213,11 +225,14 @@ export class XRInput {
         const wrist = joints['wrist'];
         const indexProx = joints['index-finger-phalanx-proximal'];
         if (!thumb || !index || !wrist || !thumb.visible || !index.visible) {
+          manip.tracked = false;
+          manip.history.length = 0;
           visuals.jointMesh.visible = false;
           manip.setGrab(false);
           manip.rayValid = false;
           continue;
         }
+        manip.tracked = true;
         hand.updateMatrixWorld(true);
         const pThumb = new THREE.Vector3().setFromMatrixPosition(thumb.matrixWorld);
         const pIndex = new THREE.Vector3().setFromMatrixPosition(index.matrixWorld);
@@ -267,6 +282,7 @@ export class DesktopInput {
     this.enabled = false;
     this.manip = new Manipulator('mouse');
     this.manip.mode = 'mouse';
+    this.manip.tracked = true;
     this.manip.side = 'right';
     this.manip.tipRadius = 0.02;
     this.manip.setHoldDistance = (d) => {

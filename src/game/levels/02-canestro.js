@@ -7,7 +7,10 @@ export default {
     const z = TABLE.center.z;
     const ball = props.ball({ pos: [0, TABLE.top + 0.05, z + 0.15], radius: 0.045, mass: 0.25 });
     ball.respawnFromFloor = true;
-    // Barrier so the basket can't be reached by just walking: a low glass wall behind the table.
+    // Glass wall across the whole room so the basket can't be reached by walking
+    // there: the ball has to be thrown over it.
+    props.solid({ pos: [0, 0.5, -1.55], size: [9.8, 1.0, 0.06], color: 0x9fd8ff, opacity: 0.18, occluder: false });
+    props.solid({ pos: [0, 1.0, -1.55], size: [9.8, 0.02, 0.07], color: 0x9fd8ff });
     const basket = props.basket({ pos: [0.2, 0, -2.4], size: [0.45, 0.3, 0.45] });
     props.label('Cesto', { pos: [0.2, 0.55, -2.4 + 0.25], width: 0.25, height: 0.06 });
     return {
