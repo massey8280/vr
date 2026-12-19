@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Laboratorio Gravità — puzzle fisici in VR</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #10131a; color: #e8ecf4; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+    canvas { display: block; }
+    #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 30%, #1d2535 0%, #0b0d12 75%); z-index: 10; }
+    #overlay.hidden { display: none; }
+    .card { max-width: 560px; padding: 32px 36px; border-radius: 20px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+    h1 { margin: 0 0 6px; font-size: 34px; letter-spacing: 0.5px; }
+    h1 span { color: #ffb347; }
+    p { line-height: 1.5; color: #b9c2d3; margin: 10px 0; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin: 22px 0 14px; }
+    button { font: inherit; font-size: 17px; font-weight: 600; padding: 12px 20px; border-radius: 12px; border: none; cursor: pointer; }
+    button.primary { background: #ffb347; color: #1a1205; }
+    button.secondary { background: #2b3446; color: #e8ecf4; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    #status { font-size: 14px; color: #8892a6; min-height: 20px; }
+    details { margin-top: 12px; color: #b9c2d3; font-size: 14px; }
+    details li { margin: 4px 0; }
+    #hud { position: fixed; left: 12px; bottom: 12px; font-size: 13px; color: #8892a6; background: rgba(0,0,0,0.35); padding: 8px 12px; border-radius: 10px; pointer-events: none; }
+    #hud.hidden { display: none; }
+    #crosshair { position: fixed; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.7); pointer-events: none; }
+    #crosshair.hidden { display: none; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./lib/three.module.js",
+        "cannon-es": "./lib/cannon-es.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="overlay">
+    <div class="card">
+      <h1>Laboratorio <span>Gravità</span></h1>
+      <p>Puzzle fisici in realtà virtuale per Meta Quest. Afferra, impila, lancia e costruisci per risolvere ogni esperimento.</p>
+      <div class="buttons">
+        <button id="btn-vr" class="primary" disabled>Entra in VR</button>
+        <button id="btn-ar" class="secondary" disabled>Mixed Reality</button>
+        <button id="btn-desktop" class="secondary">Gioca su desktop</button>
+      </div>
+      <div id="status">Verifica del supporto WebXR…</div>
+      <details>
+        <summary>Comandi</summary>
+        <ul>
+          <li><b>Controller:</b> grilletto laterale o grilletto per afferrare (anche a distanza, puntando). Stick destro: rotazione a scatti. Stick sinistro: movimento. A/X: reset livello.</li>
+          <li><b>Mani:</b> pizzica (pollice + indice) per afferrare, anche a distanza puntando la mano. Premi i pulsanti col dito.</li>
+          <li><b>Desktop:</b> WASD per muoverti, tasto destro + mouse per guardarti intorno, clic sinistro per afferrare, rotellina per avvicinare/allontanare, R per il reset.</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+  <div id="hud" class="hidden">WASD muovi · tasto destro guarda · clic afferra · rotellina distanza · R reset · Esc menu</div>
+  <div id="crosshair" class="hidden"></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
