@@ -252,7 +252,7 @@ export class Props {
     this.addBody(body, null);
     let tag = null;
     if (label) {
-      const txt = maxMass < Infinity ? `${need}–${maxMass} kg` : `${need} kg`;
+      const txt = maxMass < Infinity && maxMass !== need ? `${need}–${maxMass} kg` : `${need} kg`;
       tag = this.label(txt, { pos: [p.x, p.y + 0.0205, p.z + d / 2 + 0.035], rot: [-Math.PI / 2, 0, 0], width: 0.11, height: 0.03, bg: 'rgba(14,18,28,0.85)' });
     }
     const plate = {

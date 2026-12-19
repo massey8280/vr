@@ -57,8 +57,11 @@ export class TextPanel {
     if (content.status) {
       ctx.fillStyle = content.statusColor || '#7fe3a8';
       ctx.font = '600 42px system-ui, sans-serif';
-      ctx.textBaseline = 'bottom';
-      wrapText(ctx, content.status, pad, H - pad - 50, W - pad * 2, 52);
+      ctx.textBaseline = 'top';
+      // Anchor near the bottom, but never on top of the text above it.
+      const lines = countLines(ctx, content.status, W - pad * 2);
+      const sy = Math.max(y + 6, H - pad - lines * 52);
+      wrapText(ctx, content.status, pad, sy, W - pad * 2, 52);
     }
     this.texture.needsUpdate = true;
   }
@@ -103,6 +106,19 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+function countLines(ctx, text, maxWidth) {
+  let n = 0;
+  for (const para of String(text).split('\n')) {
+    let line = '';
+    n++;
+    for (const word of para.split(' ')) {
+      const test = line ? line + ' ' + word : word;
+      if (ctx.measureText(test).width > maxWidth && line) { n++; line = word; } else line = test;
+    }
+  }
+  return n;
 }
 
 function wrapText(ctx, text, x, y, maxWidth, lineHeight) {

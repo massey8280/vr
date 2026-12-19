@@ -42,6 +42,11 @@ export class Physics {
 
   /** Register a body (and optional mesh that follows it). */
   add(body, mesh = null) {
+    // Bodies are usually positioned after construction; cannon computes the AABB
+    // in the constructor (at the origin) and never refreshes it for static bodies,
+    // which makes the SAP broadphase silently drop real contact pairs.
+    body.aabbNeedsUpdate = true;
+    body.updateAABB();
     this.world.addBody(body);
     if (mesh) {
       const link = { body, mesh };

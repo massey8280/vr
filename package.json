@@ -1,0 +1,14 @@
+{
+  "name": "laboratorio-gravita",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Puzzle fisici in VR (WebXR) per Meta Quest",
+  "type": "module",
+  "scripts": {
+    "start": "npx --yes http-server -p 8080 -c-1 .",
+    "test": "node tests/run-tests.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  }
+}
