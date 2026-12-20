@@ -23,7 +23,7 @@ Gioco VR di puzzle fisici per **Meta Quest Pro**, anche Quest 2 e 3. Funziona ne
 ## Provarlo sul Quest
 WebXR funziona solo da **HTTPS** o da **localhost**.
 
-- **GitHub Pages**: in *Settings → Pages* scegli *Source: GitHub Actions*. Il workflow `.github/workflows/pages.yml` pubblica il sito a ogni push su `main`. Poi apri l'URL di Pages nel Meta Quest Browser.
+- **GitHub Pages**: con il repo pubblico, in *Settings → Pages* scegli *Deploy from a branch*, poi il branch e la cartella `/ (root)`. Il sito si aggiorna a ogni push (il file `.nojekyll` evita l'elaborazione Jekyll). Poi apri `https://massey8280.github.io/vr/` nel Meta Quest Browser.
 - **USB**: avvia `npm start`, che apre un server su :8080, poi esegui `adb reverse tcp:8080 tcp:8080`. Sul Quest apri `http://localhost:8080`.
 - **Wi‑Fi**: sul Quest apri `chrome://flags`, attiva *Insecure origins treated as secure* e aggiungi `http://IP-DEL-PC:8080`.
 
