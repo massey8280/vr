@@ -105,7 +105,7 @@ export default {
     ball.respawnFromFloor = false; // handled below
 
     // ---------- Deflector panel (grabbable), lying on the table ----------
-    const panel = props.box({ pos: [0.17, T + 0.026, -0.375], rot: [0, 0, Math.PI / 2], size: [0.05, 0.5, 0.28], mass: 0.6, color: COLORS.orange, kind: 'panel' });
+    const panel = props.box({ pos: [0.17, T + 0.026, -0.375], rot: [0, 0, Math.PI / 2], size: [0.05, 0.5, 0.28], mass: 2, color: COLORS.orange, kind: 'panel' });
     panel.body.material = MAT.panel;
 
     // ---------- Launch / retry ----------
