@@ -14,7 +14,10 @@ const R = 0.035;         // ball radius
 const SPEED = 1.2;       // launch speed, m/s
 const SPAWN = new THREE.Vector3(-0.52, Y, -0.82);
 const PANEL = [0.22, 0.2, 0.035];
-const PANEL_HOLD = 6;    // extra damping (1/s) on released panels inside the zone
+const PANEL_HOLD = 10;   // extra damping (1/s) on released panels inside the zone
+const SNAP_TILT = 12 * Math.PI / 180; // a nearly upright panel locks exactly upright…
+const SNAP_YAW = 15 * Math.PI / 180;  // …and turned to the nearest 15° step
+const MOUTH_MARGIN = 0.006; // the beam turns green only with this much room in the receiver's mouth
 const ZONE = { pos: [-0.05, Y, -0.66], size: [1.0, 0.5, 0.64] }; // x -0.55..0.45, y 0.92..1.42, z -0.98..-0.34
 // Receiver box, open toward −x. Inner volume:
 const GOAL = { x0: 0.47, x1: 0.66, y0: 1.06, y1: 1.285, z0: -0.56, z1: -0.36, mouth: 0.46, lip: 1.085 };
@@ -69,7 +72,7 @@ export default {
   id: 'gravita-zero',
   title: 'Gravità zero',
   goal: 'Fai arrivare la palla nel ricevitore: in gravità zero vola dritta e rimbalza sugli specchi.',
-  hint: 'Gli specchi restano sospesi dove li lasci. Segui il raggio guida: deve diventare verde prima di premere «Lancia!».',
+  hint: 'Gli specchi restano sospesi dove li lasci e si girano da soli a scatti di 15°. Segui il raggio guida: quando è verde, premi «Lancia!».',
   hint2: 'Due specchi paralleli, girati di 45°: uno davanti al cannone devia la palla verso di te, l\'altro più vicino a te la manda a destra, dritta nel ricevitore.',
   stars: [75, 180],
   setup({ props, TABLE, COLORS }) {
@@ -143,12 +146,63 @@ export default {
     ball.body.material = MAT.ball;
     ball.body.allowSleep = false;
     let touched = false;
+    let FIXED_H = 1 / 90;
     let launches = 0;
     ball.body.addEventListener('collide', (e) => {
       const o = e.body;
       if ((o.userData && o.userData.poke) || props.grab.isHeld(o)) touched = true;
       // A mirror thrown (or still drifting) at the ball is a push too; locked mirrors are fine.
       else if (o.userData && o.userData.kind === 'mirror' && o.type === CANNON.Body.DYNAMIC && o.velocity.lengthSquared() > 0.04) touched = true;
+      else if (o.userData && o.userData.kind === 'mirror' && o.type === CANNON.Body.KINEMATIC && !bounce.pending) mirrorHit(o, e.contact);
+    });
+    // Soft contacts make a sphere's bounce off a box vary by several degrees
+    // (the contact is found up to a step late, often past the panel's edge),
+    // enough to miss the receiver. Locked mirrors therefore reflect the ball
+    // exactly like the guide beam does: same speed, mirrored direction, from
+    // the point where the ball really reached the panel.
+    const bounce = { pending: false, v0: new CANNON.Vec3(), v: new CANNON.Vec3(), p: new CANNON.Vec3(), move: false, n: new CANNON.Vec3(), l: new CANNON.Vec3(), qi: new CANNON.Quaternion() };
+    const mirrorHit = (mb, contact) => {
+      const bp = ball.body.position, v0 = bounce.v0, n = bounce.n, l = bounce.l;
+      if (v0.lengthSquared() < 0.09) return; // slow touches: plain physics
+      mb.quaternion.inverse(bounce.qi);
+      bounce.qi.vmult(l.set(bp.x - mb.position.x, bp.y - mb.position.y, bp.z - mb.position.z), l);
+      bounce.move = false;
+      // Face hit? Trace back to where the ball's centre crossed the face grown by the radius.
+      const sz = l.z >= 0 ? 1 : -1;
+      mb.quaternion.vmult(n.set(0, 0, sz), n);
+      const vin = -v0.dot(n);
+      if (vin > 1e-3) {
+        const back = Math.max(0, PANEL[2] / 2 + R - Math.abs(l.z)) / vin;
+        const lx = l.x - (bounce.qi.vmult(v0, bounce.p).x) * back, ly = l.y - bounce.p.y * back;
+        if (Math.abs(lx) <= PANEL[0] / 2 && Math.abs(ly) <= PANEL[1] / 2 && back < 0.05) {
+          const k = 2 * vin;
+          bounce.v.set(v0.x + k * n.x, v0.y + k * n.y, v0.z + k * n.z);
+          // Ball centre one step from now on the ideal path.
+          const t = back + FIXED_H;
+          bounce.p.set(bp.x - v0.x * back + bounce.v.x * t, bp.y - v0.y * back + bounce.v.y * t, bp.z - v0.z * back + bounce.v.z * t);
+          bounce.move = true;
+          bounce.pending = true;
+          return;
+        }
+      }
+      // An edge or a corner: mirror about the contact normal.
+      const s = contact.bi === ball.body ? -1 : 1;
+      n.set(contact.ni.x * s, contact.ni.y * s, contact.ni.z * s);
+      const vn = v0.dot(n);
+      if (vn >= 0) return;
+      bounce.v.set(v0.x - 2 * vn * n.x, v0.y - 2 * vn * n.y, v0.z - 2 * vn * n.z);
+      bounce.pending = true;
+    };
+    props.preStep((h) => {
+      FIXED_H = h;
+      const b = ball.body;
+      if (bounce.pending) {
+        bounce.pending = false;
+        b.velocity.copy(bounce.v);
+        if (bounce.move) b.position.copy(bounce.p);
+        b.angularVelocity.set(0, 0, 0);
+      }
+      bounce.v0.copy(b.velocity);
     });
 
     // ---------- Mirror panels (lying on the front of the bench) ----------
@@ -164,11 +218,23 @@ export default {
     // (kinematic) until grabbed again: they hover exactly where they were left
     // and reflect the ball like a fixed mirror.
     const DYN = CANNON.Body.DYNAMIC, KIN = CANNON.Body.KINEMATIC;
+    const pq = new THREE.Quaternion(), pn = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);
     const park = (m, on) => {
       const b = m.body;
       b.type = on ? KIN : DYN;
       // Locking stops it dead; unlocking keeps whatever the hand drive just set.
-      if (on) { b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0); }
+      if (on) {
+        b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0);
+        // Hands aren't steady to a degree: a nearly upright panel clicks exactly
+        // upright and to the nearest 15° turn (so 45° is easy to hit).
+        pq.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
+        pn.set(0, 0, 1).applyQuaternion(pq);
+        if (Math.abs(pn.y) < Math.sin(SNAP_TILT)) {
+          const yaw = Math.round(Math.atan2(pn.x, pn.z) / SNAP_YAW) * SNAP_YAW;
+          pq.setFromAxisAngle(UPV, yaw);
+          b.quaternion.set(pq.x, pq.y, pq.z, pq.w);
+        }
+      }
       b.wakeUp();
       m.parkTime = 0;
       m.mesh.material.emissiveIntensity = on ? 0.35 : 0.06;
@@ -271,7 +337,7 @@ export default {
         if (d.x > 1e-6) {
           const t = (GOAL.mouth - o.x) / d.x;
           const y = o.y + d.y * t, z = o.z + d.z * t;
-          if (t > 0 && t < tEnd + 0.05 && y > GOAL.lip + R && y < GOAL.y1 - R && z > GOAL.z0 + R && z < GOAL.z1 - R) { best = t; endKind = 'goal'; }
+          if (t > 0 && t < tEnd + 0.05 && y > GOAL.lip + R + MOUTH_MARGIN && y < GOAL.y1 - R - MOUTH_MARGIN && z > GOAL.z0 + R + MOUTH_MARGIN && z < GOAL.z1 - R - MOUTH_MARGIN) { best = t; endKind = 'goal'; }
         }
         for (const s of statics) {
           if (s.goal && endKind === 'goal') continue;
@@ -288,6 +354,14 @@ export default {
           const hx = PANEL[0] / 2 + R, hy = PANEL[1] / 2 + R, hz = PANEL[2] / 2 + R;
           if (slab(lo.x, lo.y, lo.z, ld.x, ld.y, ld.z, -hx, -hy, -hz, hx, hy, hz) && hit.t < best) {
             best = hit.t; bestMirror = m; endKind = 'mirror'; mAxis = hit.axis; mSign = hit.sign;
+            // Near an edge or a corner the real (rounded) contact sends the ball
+            // somewhere else: show the beam stopping there instead of guessing.
+            const half = PANEL;
+            for (let a = 0; a < 3; a++) {
+              if (a === mAxis) continue;
+              const c = (a === 0 ? lo.x + ld.x * best : a === 1 ? lo.y + ld.y * best : lo.z + ld.z * best);
+              if (Math.abs(c) > half[a] / 2 - 0.004) endKind = 'edge';
+            }
           }
         }
         if (endKind === 'goal') {
@@ -332,6 +406,7 @@ export default {
         const ok = inGoal();
         if (ok && !touched) return { done: true, status: 'Consegna riuscita!' };
         if (touched) return { done: false, status: 'La palla va lanciata, non spinta: premi «Lancia!»' };
+        if (launches && ball.body.velocity.lengthSquared() > 0.0025) return { done: false, status: 'La palla è in volo…' };
         if (pathOk) return { done: false, status: 'Rotta libera! Premi «Lancia!»' };
         return { done: false, status: launches ? 'Mancato! Sistema gli specchi e rilancia.' : 'Il raggio guida mostra la rotta della palla' };
       },
