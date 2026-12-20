@@ -3,6 +3,8 @@
 // short arm flings the ball into a basket on a tall stand to the left. Pushing
 // the lever by hand, setting a weight down gently or dropping the 1 kg weight
 // only lobs the ball weakly. The ball can't be grabbed and respawns in the cup.
+// The whole machine is mirrored (S = -1, lever yawed by 180°): it throws to the
+// right, so the tall basket stand never cuts through the info panel on the left.
 import * as THREE from 'three';
 import { CANNON, GROUP } from '../../engine/physics.js';
 
@@ -10,6 +12,7 @@ const PIVOT_H = 0.28;  // pivot height above the table
 const LEN = 0.62;      // lever length
 const LONG_ARM = 0.41; // pivot to the cup end
 const LEVER_MASS = 1.2;
+const S = -1; // mirror in x: +1 throws towards -x, -1 towards +x
 const REST_STOP_D = 0.355;  // rest stop under the cup block, distance from pivot
 const LAUNCH_STOP_D = 0.15; // launch stop under the short arm
 const REST = 0.4;      // rest tilt (cup arm down), rad
@@ -40,10 +43,13 @@ function materials(physics) {
 export default {
   id: 'catapulta',
   title: 'Catapulta',
-  hint: 'Manda la palla nel cesto in alto! Spingere la leva non basta: serve un colpo secco e pesante.',
+  goal: 'Fai volare la palla nel cesto in alto a destra.',
+  hint: 'Spingere la leva con la mano non basta: serve un colpo secco e pesante sul vassoio giallo.',
+  hint2: 'Solleva il peso da 3 kg circa mezzo metro sopra il vassoio giallo e lascialo cadere: il colpo lancia la palla.',
+  stars: [40, 120],
   setup({ props, TABLE, COLORS }) {
     const top = TABLE.top;
-    const z = TABLE.center.z;
+    const z = TABLE.center.z - 0.14; // line of the machine: the basket stays clear of the console
     const MAT = materials(props.physics);
 
     // ---------- Lever ----------
@@ -51,7 +57,9 @@ export default {
     // long arm (+x) with the cup. The body origin (= centre of mass) sits on the
     // pivot, i.e. the lever is balanced (a counterweight hidden in the short arm):
     // only the ball tips it down, so a heavy hit keeps it swinging to the stop.
-    const PIVOT = new THREE.Vector3(-0.05, top + PIVOT_H, z);
+    const PIVOT = new THREE.Vector3(S * -0.05, top + PIVOT_H, z);
+    const yaw = new CANNON.Quaternion();
+    yaw.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), S > 0 ? 0 : Math.PI);
     const HALF = LEN / 2;
     const OFF = LONG_ARM - HALF; // lever centre relative to the pivot, along x
     const T = 0.012; // half thickness of the plank
@@ -66,6 +74,7 @@ export default {
     lb.collisionFilterMask = GROUP.STATIC | GROUP.DYNAMIC; // no fingertip collisions (see below)
     const anchor = new CANNON.Body({ mass: 0, collisionFilterGroup: 1, collisionFilterMask: 0 });
     anchor.position.set(PIVOT.x, PIVOT.y, PIVOT.z);
+    anchor.quaternion.copy(yaw);
     props.addBody(anchor, null);
     const hinge = new CANNON.HingeConstraint(anchor, lb, {
       pivotA: new CANNON.Vec3(0, 0, 0), axisA: new CANNON.Vec3(0, 0, 1),
@@ -122,8 +131,8 @@ export default {
     // Rubber stops (frictionless): the cup arm rests on one, the tray arm slams onto the other.
     const stopH = (dist, ang, below) => PIVOT_H - dist * Math.sin(ang) - below * Math.cos(ang);
     const stops = [
-      [PIVOT.x + REST_STOP_D * Math.cos(REST), stopH(REST_STOP_D, REST, CUP_TH - T)],
-      [PIVOT.x - LAUNCH_STOP_D * Math.cos(LAUNCH), stopH(LAUNCH_STOP_D, LAUNCH, TRAY_TH - T)],
+      [PIVOT.x + S * REST_STOP_D * Math.cos(REST), stopH(REST_STOP_D, REST, CUP_TH - T)],
+      [PIVOT.x - S * LAUNCH_STOP_D * Math.cos(LAUNCH), stopH(LAUNCH_STOP_D, LAUNCH, TRAY_TH - T)],
     ];
     for (const [sx, h] of stops) {
       const s = props.solid({ pos: [sx, top + h / 2, z], size: [0.05, h, 0.1], color: 0x30343d });
@@ -133,10 +142,12 @@ export default {
     // Start resting on the cup-side stop: tilt until the plank's underside just
     // touches the stop's far top edge (no initial overlap, no pop-up).
     const [restX, restH] = stops[0];
-    const edgeX = restX + 0.025 - PIVOT.x;
+    const edgeX = S * (restX - PIVOT.x) + 0.025;
     let restAng = REST;
     while (restAng > 0 && PIVOT_H - edgeX * Math.tan(restAng) - (CUP_TH - T) / Math.cos(restAng) < restH) restAng -= 0.001;
-    lb.quaternion.setFromEuler(0, 0, -restAng);
+    const tilt = new CANNON.Quaternion();
+    tilt.setFromEuler(0, 0, -restAng);
+    yaw.mult(tilt, lb.quaternion);
 
     // ---------- Ball ----------
     const R = 0.035;
@@ -153,18 +164,21 @@ export default {
     ball.body.allowSleep = false;
 
     // ---------- Weights ----------
-    const heavy = props.weight({ pos: [-0.3, top + 0.0545, z + 0.24], mass: 3 });
-    props.weight({ pos: [-0.5, top + 0.05, z + 0.22], mass: 1 });
+    const heavy = props.weight({ pos: [S * -0.3, top + 0.0545, z + 0.3], mass: 3 });
+    props.weight({ pos: [S * -0.5, top + 0.05, z + 0.3], mass: 1 });
 
     // ---------- Basket on a tall stand (left), with a high backboard ----------
-    const BX = -0.93, BY = 1.1;
-    const BW = 0.44, BD = 0.4, BH = 0.2;
+    const BX = S * -0.93, BY = 1.1;
+    const BW = 0.44, BD = 0.38, BH = 0.2;
     props.solid({ pos: [BX, (BY - 0.04) / 2, z], size: [0.08, BY - 0.04, 0.08], color: 0x3a4152 });
     const basket = props.basket({ pos: [BX, BY, z], size: [BW, BH, BD], color: COLORS.teal, filter: e => e === ball && !ballState.touched });
-    const boardX = BX - BW / 2 - 0.035;
+    const boardX = BX - S * (BW / 2 + 0.035);
     const board = props.solid({ pos: [boardX, BY + 0.95, z], size: [0.04, 1.8, BD + 0.1], color: COLORS.teal, opacity: 0.35 });
     board.body.material = MAT.board;
-    props.label('Cesto', { pos: [boardX + 0.025, BY + 0.45, z], rot: [0, Math.PI / 2, 0], width: 0.22, height: 0.06 });
+    props.label('Cesto', { pos: [boardX + S * 0.025, BY + 0.45, z], rot: [0, S * Math.PI / 2, 0], width: 0.24, height: 0.07, color: '#7fe3d8' });
+    // Where to drop the weight: a sign above the yellow tray.
+    const trayW = lb.pointToWorldFrame(new CANNON.Vec3(-(LEN - LONG_ARM + 0.09) / 2, 0, 0));
+    props.label('Lascia cadere qui ↓', { pos: [trayW.x, top + 0.5, z - 0.13], width: 0.28, height: 0.055, color: '#ffe08a' });
 
     // ---------- Ball tracking ----------
     // The ball only counts if no fingertip (or held object) touched it since it last sat in the cup.
@@ -196,8 +210,9 @@ export default {
         const above = lp.y > (T + bottom) / 2;
         if (above ? vy >= 0 : vy <= 0) continue; // only pushing into the lever
         const want = THREE.MathUtils.clamp(vy / lp.x, -HAND_MAX_SPIN, HAND_MAX_SPIN);
-        const w = lb.angularVelocity;
-        if (want > 0 ? w.z < want : w.z > want) w.z = want;
+        const w = lb.angularVelocity; // world frame: lever-local z is S * world z
+        const wz = S * w.z;
+        if (want > 0 ? wz < want : wz > want) w.z = S * want;
       }
     });
 

@@ -5,7 +5,10 @@ import * as THREE from 'three';
 export default {
   id: 'ponte',
   title: 'Ponte',
-  hint: 'Porta la pallina rossa all\'arrivo verde. Nessuna asse basta da sola: costruisci un ponte!',
+  goal: 'Costruisci un ponte e porta la pallina rossa all\'arrivo verde.',
+  hint: 'Nessuna asse è abbastanza lunga da sola: ti serve un appoggio in mezzo al vuoto.',
+  hint2: 'Metti il blocco arancione in mezzo al vuoto come pilone, poi un\'asse corta dalla partenza al blocco e una dal blocco all\'arrivo. Poi premi «Via!».',
+  stars: [60, 180],
   setup({ props, TABLE, COLORS }) {
     const T = TABLE.top;            // 0.8
     const H = T + 0.14;             // platform surface (0.94)
@@ -50,8 +53,16 @@ export default {
     stripe.position.set(-0.49, H + 0.001, ZB);
     props.decor(stripe);
 
-    props.label('Partenza', { pos: [-0.53, H + 0.004, ZB + DEPTH / 2 + 0.035], rot: [-Math.PI / 2, 0, 0], width: 0.14, height: 0.035 });
-    props.label('Arrivo', { pos: [0.52, H + 0.004, ZB + DEPTH / 2 + 0.035], rot: [-Math.PI / 2, 0, 0], width: 0.12, height: 0.035 });
+    // Signs on the front faces of the two platforms.
+    const faceZ = ZB + DEPTH / 2 + 0.002;
+    props.label('Partenza', { pos: [-0.53, (T + H) / 2, faceZ], width: 0.2, height: 0.06, color: '#9cc8ff' });
+    props.label('Arrivo', { pos: [0.52, (T + H) / 2, faceZ], width: 0.2, height: 0.06, color: '#7fe3a8' });
+    // Dashed line across the gap: where the bridge has to go (visual only).
+    const gapMat = new THREE.MeshBasicMaterial({ color: COLORS.white, transparent: true, opacity: 0.35, depthWrite: false });
+    const gap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.002, 0.012), gapMat);
+    gap.position.set(0, T + 0.002, ZB);
+    props.decor(gap);
+    props.label('vuoto', { pos: [0, T + 0.003, ZB + 0.05], rot: [-Math.PI / 2, 0, 0], width: 0.1, height: 0.03 });
 
     // --- The ball (not grabbable) ---
     const START = [-0.62, H + 0.04, ZB];

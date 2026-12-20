@@ -15,7 +15,10 @@ export default {
   id: 'bilancia',
   title: 'Bilancia',
   holdTime: 2,
-  hint: 'Il 5 kg viola è fisso. Rimetti l\'asse in piano con i cubi a destra: conta massa × tacca!',
+  goal: 'Rimetti l\'asse in piano mettendo pesi nelle tasche di destra.',
+  hint: 'Conta massa × tacca: a sinistra 5 kg nella tacca 2 valgono 10. Anche a destra la somma deve fare 10.',
+  hint2: 'Per esempio: il 3 kg nella tacca 3 (3 × 3 = 9) più l\'1 kg nella tacca 1 (1 × 1 = 1) fanno 10.',
+  stars: [60, 180],
   setup({ props, TABLE, COLORS }) {
     const z = TABLE.center.z - 0.08;
     const pivotY = TABLE.top + 0.13;
@@ -86,7 +89,8 @@ export default {
     fixed.mesh.quaternion.identity();
     const fixedForce = new CANNON.Vec3(0, -FIXED_MASS * 9.82, 0);
     const fixedArm = new CANNON.Vec3();
-    props.label('5 kg fisso', { pos: [fixedX, pivotY + 0.3, z + pocketZ], width: 0.16, height: 0.04 });
+    props.label('5 kg × 2 = 10', { pos: [fixedX, pivotY + 0.3, z + pocketZ], width: 0.24, height: 0.055, color: '#d9c2ff' });
+    props.label('qui: ? = 10', { pos: [-fixedX, pivotY + 0.3, z + pocketZ], width: 0.24, height: 0.055, color: '#9ff0bf' });
 
     const snapInv = new CANNON.Quaternion(), snapTmp = new CANNON.Vec3(), snapLocal = new CANNON.Vec3();
     // Notch number (1..3) of the pocket a point (plank-local) is in, or 0.
@@ -185,9 +189,10 @@ export default {
         plankMat.emissiveIntensity = done ? 0.35 : 0;
         const deg = Math.round(a * 180 / Math.PI);
         const side = deg > 0 ? 'pende a sinistra' : deg < 0 ? 'pende a destra' : 'in piano';
+        const right = Math.round(sum * 10) / 10;
         return {
           done,
-          status: done ? 'In equilibrio! Non toccare…' : `Inclinazione: ${Math.abs(deg)}° (${side})`,
+          status: done ? 'In equilibrio! Non toccare…' : `Sinistra 10 · destra ${right} · ${side}`,
         };
       },
       async solve(t) {

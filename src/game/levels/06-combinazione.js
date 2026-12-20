@@ -4,7 +4,10 @@
 export default {
   id: 'combinazione',
   title: 'Combinazione',
-  hint: 'Metti il peso ESATTO su ogni piastra, tutte e tre insieme. I pesi impilati contano!',
+  goal: 'Metti il peso esatto su ogni piastra: 3, 5 e 6 kg.',
+  hint: 'Puoi impilare più pesi sulla stessa piastra: contano tutti. Le tre piastre devono essere giuste nello stesso momento.',
+  hint2: 'La tentazione è 6 = 5 + 1, ma poi il 3 non si fa più. Prova 3 = 1 + 2, 5 = 5 e 6 = 4 + 2.',
+  stars: [50, 140],
   setup({ props, TABLE, COLORS }) {
     const top = TABLE.top;
     const plateZ = TABLE.center.z - 0.1; // back half of the table, still within easy reach
@@ -40,8 +43,8 @@ export default {
     return {
       check() {
         const done = plates.every(p => p.active);
-        const parts = plates.map(p => `${p.need} kg: ${p.load}${p.active ? ' ✓' : (p.load > p.maxMass ? ' ✗' : '')}`);
-        return { done, status: done ? 'Combinazione trovata!' : parts.join('  ·  ') };
+        const parts = plates.map(p => `${p.load}/${p.need}${p.active ? ' ✓' : (p.load > p.maxMass + 1e-6 ? ' troppo!' : '')}`);
+        return { done, status: done ? 'Combinazione trovata!' : 'Piastre: ' + parts.join('  ·  ') };
       },
       async solve(t) {
         const s = (e) => e.size[1];

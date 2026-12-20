@@ -1,6 +1,7 @@
 // Stacking: build a tower inside the marked square whose top reaches the height line.
 import * as THREE from 'three';
 import { CANNON } from '../../engine/physics.js';
+import { GeoBuilder } from '../../engine/geo-builder.js';
 
 const AREA = 0.17;      // side of the marked square (m)
 const TARGET = 0.40;    // tower height above the table (m)
@@ -9,7 +10,10 @@ const STACK_ITERATIONS = 40; // solver iterations while this level runs (stacks 
 export default {
   id: 'torre',
   title: 'Torre',
-  hint: 'Impila i blocchi nel quadrato giallo finché la cima tocca la linea sospesa. Un pezzo solo non basta!',
+  goal: 'Costruisci una torre alta 40 cm sul quadrato giallo.',
+  hint: 'Un pezzo solo non basta: impilane diversi. Metti i pezzi larghi in basso e appoggiali piano, ben centrati.',
+  hint2: 'Cubo arancione, cubo blu, cubo viola e in cima il cilindro in piedi: fanno 44 cm. L\'asse non serve.',
+  stars: [45, 120],
   setup({ props, TABLE, COLORS }) {
     const top = TABLE.top;
     const z = TABLE.center.z;
@@ -18,13 +22,24 @@ export default {
     // Marked base on the table (visual only, flush with the surface).
     const pad = new THREE.Mesh(
       new THREE.BoxGeometry(AREA, 0.002, AREA),
-      new THREE.MeshStandardMaterial({ color: 0x3a3f4a, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.12, roughness: 0.7 }),
+      new THREE.MeshStandardMaterial({ color: 0x6a5f3a, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.3, roughness: 0.7 }),
     );
     pad.position.set(ax, top + 0.001, az);
     pad.receiveShadow = true;
     props.decor(pad);
     const goal = props.heightGoal({ pos: [ax, top, az], height: top + TARGET, size: [AREA, AREA] });
-    props.label(`${Math.round(TARGET * 100)} cm`, { pos: [ax + AREA / 2 + 0.07, top + TARGET, az], width: 0.11, height: 0.04 });
+    props.label(`${Math.round(TARGET * 100)} cm`, { pos: [ax + AREA / 2 + 0.08, top + TARGET, az], width: 0.13, height: 0.05, color: '#ffe08a' });
+    // Corner posts from the base up to the goal line, and a ruler with a tick
+    // every 10 cm: the target column reads at a glance. One merged mesh.
+    const gb = new GeoBuilder();
+    const hs = AREA / 2 + 0.004;
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      gb.add(new THREE.BoxGeometry(0.006, TARGET, 0.006), COLORS.yellow, [ax + sx * hs, top + TARGET / 2, az + sz * hs]);
+    }
+    const rx = ax + AREA / 2 + 0.03;
+    gb.add(new THREE.BoxGeometry(0.012, TARGET, 0.012), 0xdddddd, [rx, top + TARGET / 2, az]);
+    for (let k = 1; k < TARGET * 10; k++) gb.add(new THREE.BoxGeometry(0.03, 0.004, 0.014), 0x333333, [rx, top + k * 0.1, az]);
+    props.decor(gb.build(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75 })));
     props.label('Base della torre', { pos: [ax, top + 0.003, az + AREA / 2 + 0.03], rot: [-Math.PI / 2, 0, 0], width: 0.17, height: 0.035 });
 
     // Building blocks, resting on the left half of the table.
