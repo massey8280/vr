@@ -132,6 +132,30 @@ export default {
 
     props.every(() => setProtected(inCase(key.body.position)));
 
+    // Stuck under a pole the key's centre sits right at the pull point, so the
+    // field keeps flipping direction and the key spins in place (2-5 rad/s).
+    // Released like that it lands on an edge and tumbles off the plate: hold it
+    // still while it clings to a magnet.
+    // The solver re-creates some spin every substep, so also let go of it cleanly
+    // the moment the magnet holding it switches off.
+    const kb = key.body;
+    const mags = [mag1, mag2].map(m => ({ m, was: m.on }));
+    props.preStep(() => {
+      const held = props.grab.isHeld(kb);
+      for (const s of mags) {
+        const { m } = s;
+        const dx = kb.position.x - m.pole.x, dy = kb.position.y - m.pole.y, dz = kb.position.z - m.pole.z;
+        const clinging = !held && dx * dx + dy * dy + dz * dz < 0.05 * 0.05;
+        if (clinging && m.on) kb.angularVelocity.scale(0.5, kb.angularVelocity);
+        if (clinging && s.was && !m.on) {
+          kb.angularVelocity.setZero();
+          kb.velocity.x = kb.velocity.z = 0;
+          kb.quaternion.set(0, kb.quaternion.y, 0, kb.quaternion.w).normalize(); // keep only the yaw: falls flat
+        }
+        s.was = m.on;
+      }
+    });
+
     return {
       check() {
         const p = key.body.position;

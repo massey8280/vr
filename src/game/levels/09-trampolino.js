@@ -21,7 +21,7 @@ export default {
   title: 'Trampolino',
   goal: 'Fai rimbalzare la palla sul trampolino fino al cesto in alto.',
   hint: 'Il trampolino lancia la palla sempre allo stesso modo: conta solo DOVE la lasci cadere. Guarda dove atterra e correggi.',
-  hint2: 'Se la palla va troppo lontano, lasciala cadere più vicino a te sul trampolino; se resta corta, più verso il fondo. Il punto giusto è circa a un terzo della striscia, dal lato vicino.',
+  hint2: 'Se la palla va troppo lontano, lasciala cadere più vicino a te sul trampolino; se resta corta, più verso il fondo. Il punto giusto è poco oltre la tacca lunga di metà striscia, verso il fondo.',
   stars: [40, 100],
   setup({ props, TABLE, COLORS }) {
     const T = TABLE.top;
@@ -46,9 +46,22 @@ export default {
       b.angularVelocity.set(0, 0, 0);
       e.bounced = true;
       e.flight = { reported: false };
+      e.launchT = 0.05;
       return true;
     };
     springPad(props, { pos: padPos, size: STRIP, speed: SPEED, cooldown: 0.2, color: COLORS.green, label: 'Trampolino', filter });
+    // A fast-falling ball is already touching the pad when it fires, and contact
+    // friction in the same substep eats part of the backward drift (a 60 cm drop
+    // flew ~25% shorter). Re-impose the drift for the first few substeps of the launch.
+    props.preStep((h) => {
+      for (const e of balls) {
+        if (!(e.launchT > 0)) continue;
+        e.launchT -= h;
+        if (props.grab.isHeld(e.body)) { e.launchT = 0; continue; }
+        e.body.velocity.x = 0;
+        e.body.velocity.z = -BACK;
+      }
+    });
 
     // Chevrons (launch direction) and distance ticks along the strip: one mesh.
     const deco = [];
@@ -79,6 +92,7 @@ export default {
       e.trampoline = true;
       e.bounced = false;
       e.stuck = 0;
+      e.launchT = 0;
       balls.push(e);
       return e;
     };
@@ -110,6 +124,9 @@ export default {
         const p = b.position;
         const inBasket = basket.contains(b);
         if (inBasket && !e.bounced && e.stuck === 0) message = 'Lanciata direttamente non vale: deve rimbalzare sul trampolino!';
+        // A bounce counts only for the flight it started: once the ball comes to rest
+        // anywhere but the basket it has to bounce again (no nudging a bounced ball in).
+        if (!inBasket && e.bounced && b.velocity.lengthSquared() < 0.0025) { e.bounced = false; e.flight = null; }
         const unreachable = inBasket ? !e.bounced : (p.y > T + 0.45 || p.z < TABLE.center.z - TABLE.depth / 2 - 0.02);
         e.stuck = unreachable && b.velocity.lengthSquared() < 0.04 ? e.stuck + dt : 0;
         if (e.stuck > 1.5) { e.stuck = 0; e.bounced = false; e.flight = null; props.respawn(e); }
