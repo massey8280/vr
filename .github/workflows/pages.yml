@@ -2,7 +2,7 @@ name: Pubblica su GitHub Pages
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, claude/amazing-tesla-9261zj]
   workflow_dispatch:
 
 permissions:
