@@ -19,6 +19,8 @@ export const COLORS = {
 const DYN_FILTER = { collisionFilterGroup: GROUP.DYNAMIC, collisionFilterMask: GROUP.STATIC | GROUP.DYNAMIC | GROUP.POKE };
 const STATIC_FILTER = { collisionFilterGroup: GROUP.STATIC, collisionFilterMask: GROUP.DYNAMIC };
 
+const _local = new THREE.Vector3();
+
 function vec(p) {
   if (!p) return new THREE.Vector3();
   if (Array.isArray(p)) return new THREE.Vector3(p[0], p[1], p[2]);
@@ -270,24 +272,32 @@ export class Props {
       mesh: pad,
     };
     const props = this;
+    const px = p.x, pz = p.z, hw = w / 2 + 0.02, hd = d / 2 + 0.02;
     this.updaters.push(() => {
+      // No per-frame allocations: plate.objects is reused (cleared and refilled).
       let load = 0;
-      const objs = [];
-      for (const e of props.dynamics) {
-        const b = e.body;
-        if (props.grab.isHeld(b)) continue;
+      const objs = plate.objects;
+      objs.length = 0;
+      const dyn = props.dynamics;
+      for (let i = 0; i < dyn.length; i++) {
+        const e = dyn[i];
+        const b = e.body, bp = b.position;
+        if (Math.abs(bp.x - px) > hw || Math.abs(bp.z - pz) > hd) continue;
+        if (bp.y < top || bp.y > top + 0.9) continue;
         if (b.velocity.lengthSquared() > 0.25) continue;
-        if (Math.abs(b.position.x - p.x) > w / 2 + 0.02 || Math.abs(b.position.z - p.z) > d / 2 + 0.02) continue;
-        if (b.position.y < top || b.position.y > top + 0.9) continue;
+        if (props.grab.isHeld(b)) continue;
         load += b.mass;
         objs.push(e);
       }
       plate.load = Math.round(load * 100) / 100;
-      plate.objects = objs;
       const was = plate.active;
       plate.active = load + 1e-6 >= need && load <= maxMass + 1e-6;
       padMat.emissiveIntensity = plate.active ? 0.9 : (load > 0 ? 0.25 : 0.05);
-      pad.position.y = p.y + (load > 0 ? 0.011 : 0.014);
+      const padY = p.y + (load > 0 ? 0.011 : 0.014);
+      if (pad.position.y !== padY) {
+        pad.position.y = padY;
+        props.physics.requestShadowUpdate();
+      }
       if (plate.active !== was && props.sfx) plate.active ? props.sfx.plateOn() : props.sfx.plateOff();
     });
     this.plates.push(plate);
@@ -336,16 +346,22 @@ export class Props {
       contents: [],
       mesh: group,
       contains(body) {
-        const local = new THREE.Vector3(body.position.x, body.position.y, body.position.z).sub(p).applyQuaternion(inv);
+        const local = _local.set(body.position.x - p.x, body.position.y - p.y, body.position.z - p.z).applyQuaternion(inv);
         return Math.abs(local.x) < w / 2 && Math.abs(local.z) < d / 2 && local.y > 0 && local.y < wall + h + 0.01;
       },
     };
     this.baskets.push(basket);
     const props = this;
     this.updaters.push(() => {
-      const contents = props.dynamics.filter(e => !props.grab.isHeld(e.body) && basket.contains(e.body) && (!filter || filter(e)));
+      // basket.contents is reused (cleared and refilled) to avoid per-frame garbage.
+      const contents = basket.contents;
+      contents.length = 0;
+      const dyn = props.dynamics;
+      for (let i = 0; i < dyn.length; i++) {
+        const e = dyn[i];
+        if (basket.contains(e.body) && !props.grab.isHeld(e.body) && (!filter || filter(e))) contents.push(e);
+      }
       if (contents.length > basket.count && props.sfx) props.sfx.goal();
-      basket.contents = contents;
       basket.count = contents.length;
       mat.emissiveIntensity = contents.length ? 0.45 : 0.08;
     });
@@ -458,21 +474,27 @@ export class Props {
     this.group.add(line, plane, column);
     const goal = { reached: false, best: p.y, height };
     const props = this;
-    const box = new THREE.Box3();
+    let shownReached = null;
     this.updaters.push(() => {
       let best = p.y;
-      for (const e of props.dynamics) {
-        const b = e.body;
-        if (props.grab.isHeld(b)) continue;
-        if (b.velocity.lengthSquared() > 0.04) continue;
+      const dyn = props.dynamics;
+      for (let i = 0; i < dyn.length; i++) {
+        const b = dyn[i].body;
         if (Math.abs(b.position.x - p.x) > w / 2 || Math.abs(b.position.z - p.z) > d / 2) continue;
-        box.setFromObject(e.mesh);
-        best = Math.max(best, box.max.y);
+        if (b.velocity.lengthSquared() > 0.04) continue;
+        if (props.grab.isHeld(b)) continue;
+        // Top of the body's physics AABB, which cannon keeps up to date: cheaper than
+        // Box3.setFromObject(mesh) every frame, and independent of render interpolation.
+        if (b.aabbNeedsUpdate) b.updateAABB();
+        if (b.aabb.upperBound.y > best) best = b.aabb.upperBound.y;
       }
       goal.best = best;
       goal.reached = best >= height;
-      mat.color.setHex(goal.reached ? COLORS.green : color);
-      plane.material.color.setHex(goal.reached ? COLORS.green : color);
+      if (shownReached !== goal.reached) {
+        shownReached = goal.reached;
+        mat.color.setHex(goal.reached ? COLORS.green : color);
+        plane.material.color.setHex(goal.reached ? COLORS.green : color);
+      }
     });
     return goal;
   }
@@ -498,7 +520,9 @@ export class Props {
    * floor for a while (unless the level set entry.respawnFromFloor = false).
    */
   respawnLost(dt) {
-    for (const e of this.dynamics) {
+    const dyn = this.dynamics;
+    for (let k = 0; k < dyn.length; k++) {
+      const e = dyn[k];
       const b = e.body;
       if (this.grab.isHeld(b)) { e.floorTime = 0; continue; }
       const p = b.position;
@@ -506,7 +530,9 @@ export class Props {
         this.respawn(e);
         continue;
       }
-      if (this.baskets.some(bk => bk.contains(b))) { e.floorTime = 0; continue; }
+      let inBasket = false;
+      for (let i = 0; i < this.baskets.length && !inBasket; i++) inBasket = this.baskets[i].contains(b);
+      if (inBasket) { e.floorTime = 0; continue; }
       if (e.respawnFromFloor !== false && p.y < 0.3 && b.velocity.lengthSquared() < 0.09) {
         e.floorTime = (e.floorTime || 0) + dt;
         if (e.floorTime > 1.5) this.respawn(e);
@@ -531,5 +557,7 @@ export class Props {
     b.velocity.set(0, 0, 0);
     b.angularVelocity.set(0, 0, 0);
     b.wakeUp();
+    // Show it at the spawn point right away instead of interpolating from where it fell.
+    if (this.physics.snap) this.physics.snap(b);
   }
 }

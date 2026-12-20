@@ -5,22 +5,47 @@ import { GrabSystem, PokeSystem } from './engine/grab.js';
 import { Sfx } from './engine/audio.js';
 import { buildWorld } from './game/world.js';
 import { Game } from './game/game.js';
+import { PerfOverlay } from './engine/perf.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');
+const SHOW_STATS = params.has('stats');
 
 // ---------- Renderer / scene ----------
+// antialias: in XR three renders into a 4x multisampled target that the Quest
+// resolves on-tile (WEBGL_multisampled_render_to_texture), which is close to free
+// and much cheaper than raising the resolution. alpha is needed for passthrough.
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Desktop: with MSAA, more than 1.5x pixel ratio costs a lot of fill for little gain.
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+// The shadow map is re-rendered only when something moved (see renderFrame()).
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
+// Native per-eye resolution (Quest Pro: ~1800x1920). Fixed foveation at the
+// maximum lowers the resolution only at the lens edges, where it is blurry anyway.
+renderer.xr.setFramebufferScaleFactor(1.0);
 renderer.xr.setFoveation(1.0);
+renderer.xr.addEventListener('sessionstart', () => {
+  const session = renderer.xr.getSession();
+  // Prefer 90 Hz (Quest Pro supports 72/90): matches the 1/90 physics step.
+  try {
+    const rates = session && session.supportedFrameRates;
+    if (rates && session.updateTargetFrameRate) {
+      const list = Array.from(rates);
+      const target = list.includes(90) ? 90 : null;
+      if (target && session.frameRate !== target) session.updateTargetFrameRate(target).catch(() => {});
+    }
+  } catch (e) { /* optional feature */ }
+  physics.requestShadowUpdate();
+});
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -171,6 +196,7 @@ function onSessionEnd() {
   scene.fog.far = 14;
   overlay.classList.remove('hidden');
   camera.position.set(0, 1.6, 0.35);
+  physics.requestShadowUpdate();
 }
 
 btnVR.addEventListener('click', () => startSession('immersive-vr'));
@@ -195,18 +221,37 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
-checkSupport();
 if (TEST_MODE) overlay.classList.add('hidden');
 
 // ---------- Main loop ----------
 const timer = new THREE.Timer();
 let time = 0;
+const _clickRay = { origin: new THREE.Vector3(), direction: new THREE.Vector3(), consumed: false };
+
+// Optional perf readout (?stats), floating left of the info panel.
+let perf = null;
+if (SHOW_STATS) {
+  perf = new PerfOverlay(renderer);
+  perf.mesh.position.set(-0.78, 1.6, -1.22);
+  perf.mesh.rotation.set(-0.1, 0.45, 0);
+  scene.add(perf.mesh);
+}
 
 function frame(timestamp) {
   timer.update(timestamp);
-  const dt = Math.min(timer.getDelta(), 0.05);
-  time += dt;
+  let dt = Math.min(timer.getDelta(), 0.05);
   const inXR = renderer.xr.isPresenting;
+  if (inXR) {
+    // XR frame timestamps jitter by a millisecond or so; when the frame is on time,
+    // advance by exactly one display period so physics/interpolation stay regular.
+    const session = renderer.xr.getSession();
+    const fr = session && session.frameRate;
+    if (fr) {
+      const ideal = 1 / fr;
+      if (Math.abs(dt - ideal) < ideal * 0.25) dt = ideal;
+    }
+  }
+  time += dt;
 
   let manips;
   let clickRay = null;
@@ -220,7 +265,10 @@ function frame(timestamp) {
     desktop.update(dt, time);
     manips = [desktop.manip];
     if (desktop.enabled && desktop.consumeClick()) {
-      clickRay = { origin: desktop.manip.rayOrigin.clone(), direction: desktop.manip.rayDirection.clone() };
+      _clickRay.origin.copy(desktop.manip.rayOrigin);
+      _clickRay.direction.copy(desktop.manip.rayDirection);
+      _clickRay.consumed = false;
+      clickRay = _clickRay;
     }
     if (desktop.consumeReset()) game.reset();
   }
@@ -228,8 +276,25 @@ function frame(timestamp) {
   game.update(dt, manips, clickRay);
   if (clickRay && clickRay.consumed) desktop.manip.grabStarted = false;
   grab.update(manips, dt);
-  physics.update(dt);
+  let t0 = performance.now();
+  const steps = physics.update(dt);
+  const physicsMs = performance.now() - t0;
   updateRayVisuals();
+  t0 = performance.now();
+  renderFrame(dt);
+  if (perf) perf.update(dt, physicsMs, performance.now() - t0, steps);
+}
+
+// Safety net for shadow casters that move outside the physics links (button caps,
+// level animations): refresh the shadow map at least this often.
+const SHADOW_REFRESH = 1.0;
+let shadowAge = 0;
+function renderFrame(dt = 0) {
+  shadowAge += dt;
+  if (physics.consumeShadowUpdate() || shadowAge >= SHADOW_REFRESH) {
+    renderer.shadowMap.needsUpdate = true;
+    shadowAge = 0;
+  }
   renderer.render(scene, camera);
 }
 
@@ -251,22 +316,48 @@ function updateRayVisuals() {
   }
 }
 
-// Compile shaders of objects that start hidden (confetti, hand joints, MR shadow
-// catcher) up front, so they don't cause a hitch the first time they appear.
-function warmUpShaders() {
+// Compile every shader up front (including objects that start hidden: confetti,
+// hand joints, MR shadow catcher) and upload textures with one off-screen frame,
+// so neither the first frame nor the first appearance of something hitches.
+// The VR / MR buttons are enabled only once this is done.
+function revealHidden() {
   const hidden = [];
-  scene.traverse(o => { if ((o.isMesh || o.isPoints) && !o.visible) { hidden.push(o); o.visible = true; } });
-  for (const m of xrInput.worldVisuals) if (m.isInstancedMesh && m.count === 0) m.count = 1;
-  try { renderer.compile(scene, camera); } catch (e) { /* best effort */ }
-  for (const o of hidden) o.visible = false;
+  scene.traverse(o => { if ((o.isMesh || o.isPoints || o.isLine) && !o.visible) { hidden.push(o); o.visible = true; } });
+  const instanced = [];
+  for (const m of xrInput.worldVisuals) if (m.isInstancedMesh && m.count === 0) { instanced.push(m); m.count = 1; }
+  return () => {
+    for (const o of hidden) o.visible = false;
+    for (const m of instanced) m.count = 0;
+  };
 }
-warmUpShaders();
+async function warmUp() {
+  const restore = revealHidden();
+  try {
+    // compileAsync only helps with KHR_parallel_shader_compile (the Quest browser has it).
+    const parallel = renderer.extensions && renderer.extensions.has('KHR_parallel_shader_compile');
+    if (TEST_MODE || !parallel || !renderer.compileAsync) renderer.compile(scene, camera);
+    else await renderer.compileAsync(scene, camera);
+  } catch (e) { /* best effort */ }
+  restore();
+}
 
-if (!TEST_MODE) renderer.setAnimationLoop(frame);
+if (TEST_MODE) {
+  warmUp();
+  checkSupport();
+} else {
+  btnDesktop.disabled = true;
+  statusEl.textContent = 'Caricamento del laboratorio…';
+  warmUp().then(() => {
+    renderFrame(); // uploads textures / geometry before the first visible frame
+    btnDesktop.disabled = false;
+    checkSupport();
+    renderer.setAnimationLoop(frame);
+  });
+}
 
 // ---------- Test harness (used by automated tests) ----------
 window.__game = {
-  game, physics, grab, THREE, camera, desktop,
+  game, physics, grab, THREE, camera, desktop, renderer,
   levels: game.levels,
   load: (i) => game.load(i),
   /** Run the simulation headlessly for `seconds` (no input). */
@@ -286,7 +377,14 @@ window.__game = {
   render() {
     camera.position.set(0, 1.55, 0.45);
     camera.lookAt(0, 0.85, -0.75);
+    renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
+  },
+  /** One render as the main loop does it (shadow map only when needed). */
+  renderFrame(dt = 1 / 90) {
+    camera.position.set(0, 1.55, 0.45);
+    camera.lookAt(0, 0.85, -0.75);
+    renderFrame(dt);
   },
   state() {
     return { index: game.index, completed: game.completed, check: game.lastCheck, unlocked: game.progress.unlocked };
@@ -311,6 +409,7 @@ window.__game = {
       b.velocity.set(vel[0], vel[1], vel[2]);
       b.angularVelocity.set(0, 0, 0);
       b.wakeUp();
+      physics.snap(b);
     },
     press(btn) { btn.press(); },
     wait(seconds) { return window.__game.simulate(seconds); },
