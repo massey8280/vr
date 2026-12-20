@@ -244,6 +244,7 @@ export function springPad(props, { pos, rot = null, size = [0.2, 0.2], speed = 4
     if (!pad.on) return;
     let fired = false;
     for (const e of props.dynamics) {
+      if (e.body.type !== CANNON.Body.DYNAMIC) continue; // forces only act on dynamic bodies
       const b = e.body;
       if (props.grab.isHeld(b) || (filter && !filter(e))) continue;
       const l = toLocal(b.position, origin, invQ, _a);
@@ -355,6 +356,7 @@ export function magnet(props, { pos, rot = null, radius = 0.5, strength = 30, on
     if (!mag.on) return;
     const r = mag.radius;
     for (const e of props.dynamics) {
+      if (e.body.type !== CANNON.Body.DYNAMIC) continue; // forces only act on dynamic bodies
       if (!e.magnetic) continue;
       const b = e.body;
       if (props.grab.isHeld(b) || (filter && !filter(e))) continue;
@@ -467,6 +469,7 @@ export function fan(props, { pos, rot = null, radius = 0.12, length = 0.8, stren
   props.preStep((h) => {
     if (!f.on) return;
     for (const e of props.dynamics) {
+      if (e.body.type !== CANNON.Body.DYNAMIC) continue; // forces only act on dynamic bodies
       const b = e.body;
       if (props.grab.isHeld(b) || (filter && !filter(e))) continue;
       const l = toLocal(b.position, origin, invQ, _a);
@@ -593,6 +596,7 @@ export function conveyor(props, { pos, yaw = 0, tilt = 0, length = 0.6, width = 
     const target = cv.on ? cv.speed : 0;
     const k = Math.min(1, grip * h);
     for (const e of props.dynamics) {
+      if (e.body.type !== CANNON.Body.DYNAMIC) continue; // forces only act on dynamic bodies
       const b = e.body;
       if (props.grab.isHeld(b) || (filter && !filter(e))) continue;
       if (!cv.carrying(b)) continue;
@@ -716,6 +720,7 @@ export function gravityZone(props, { pos, rot = null, size = [0.4, 0.6, 0.4], gr
     if (!zone.on) return;
     const k = Math.max(0, 1 - damping * h);
     for (const e of props.dynamics) {
+      if (e.body.type !== CANNON.Body.DYNAMIC) continue; // forces only act on dynamic bodies
       const b = e.body;
       if (props.grab.isHeld(b) || (filter && !filter(e))) continue;
       if (!zone.contains(b)) continue;
@@ -1007,6 +1012,7 @@ export function portalPair(props, { a, b, radius = 0.13, cooldown = 0.4, colorA 
     if (!pp.on) return;
     const now = props.physics.time;
     for (const e of props.dynamics) {
+      if (e.body.type !== CANNON.Body.DYNAMIC) continue; // forces only act on dynamic bodies
       const b = e.body;
       if (props.grab.isHeld(b) || (filter && !filter(e))) continue;
       const last = lastPort.get(b);
