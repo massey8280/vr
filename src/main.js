@@ -75,8 +75,9 @@ const game = new Game({ scene, physics, grab, sfx });
 if (TEST_MODE) game.autoAdvance = false;
 poke.setManipulators(xrInput.manipulators);
 
-grab.on('grab', () => sfx.grab());
-grab.on('release', () => sfx.release());
+// Held objects are drawn at their live physics pose (no interpolation lag behind the hand).
+grab.on('grab', (body) => { sfx.grab(); physics.setInterpolated(body, false); });
+grab.on('release', (body) => { sfx.release(); physics.setInterpolated(body, true); });
 
 const startLevel = Math.min(Number(params.get('level') || 0), game.levels.length - 1);
 if (params.has('level') || TEST_MODE) game.load(Number.isFinite(startLevel) ? startLevel : 0); else game.showMenu();
