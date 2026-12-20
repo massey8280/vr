@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 
 // Shared scratch objects: the UI runs every frame, so no allocations in update().
-const _ray = new THREE.Raycaster();
-const _hits = [];
 const _local = new THREE.Vector3();
+const _dir = new THREE.Vector3();
 const _hitPoint = new THREE.Vector3();
+const _center = new THREE.Vector3();
+const _hit = { board: null, distance: 0, u: 0, v: 0 };
+const _bhit = { btn: null, distance: 0 };
+
+// Pointing rules (they keep a press meant for an object from clicking the UI behind it).
+const NEAR_BLOCK = 0.10; // metres: a hand this close to a grabbable is reaching, not pointing
+const DWELL_FRAMES = 4; // the ray must rest on a target this long before a press counts
+const STABLE_FRAMES = 8; // a pinch moves the ray: a press still counts for the target aimed at just before
+const BUTTON_FAR = 3; // metres
 
 /**
  * A flat board drawn on a canvas, with rectangular hit regions that can be
@@ -49,6 +57,10 @@ export class RayBoard {
     this.hoverSeen = false;
     this.onSelect = null; // (region, manip|null) => void
     this.poke = new Map(); // manip -> previous local z of the fingertip
+    // Refreshed once per frame by RayUI.update().
+    this.shown = false;
+    this.inverse = new THREE.Matrix4();
+    this.quaternion = new THREE.Quaternion();
   }
 
   get visible() { return this.mesh.visible; }
@@ -95,9 +107,16 @@ export class RayBoard {
 }
 
 /**
- * Drives a set of RayBoards from the manipulators each frame. Must run before
- * GrabSystem.update(): when the UI uses a trigger/pinch press it clears
- * manip.grabStarted so the same press doesn't also grab an object.
+ * Drives a set of RayBoards (and the physical push buttons) from the
+ * manipulators each frame. Must run before GrabSystem.update(): when the UI
+ * uses a trigger/pinch press it clears manip.grabStarted so the same press
+ * doesn't also grab an object.
+ *
+ * A ray press counts only when all of these hold:
+ *  - the hand is in a pointing pose (not closing into a fist) and holds nothing;
+ *  - it is not next to a grabbable object (then the press is for that object);
+ *  - no grabbable object sits in front of the target along the ray;
+ *  - the ray has rested on that target for a few frames.
  */
 export class RayUI {
   constructor(scene, grab) {
@@ -105,8 +124,11 @@ export class RayUI {
     this.boards = [];
     this.dots = new Map(); // manip -> dot mesh
     this.dotGeo = new THREE.CircleGeometry(0.008, 16);
-    this.dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, toneMapped: false });
+    this.dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, toneMapped: false, fog: false });
     this.scene = scene;
+    /** Objects with a `.buttons` array (see Props.button) that the ray can press. */
+    this.buttonSources = [];
+    this.frame = 0;
   }
 
   add(board) { this.boards.push(board); return board; }
@@ -115,29 +137,66 @@ export class RayUI {
     let d = this.dots.get(manip);
     if (!d) {
       d = new THREE.Mesh(this.dotGeo, this.dotMat);
-      d.renderOrder = 12;
+      d.renderOrder = 14;
       d.visible = false;
       this.scene.add(d);
       this.dots.set(manip, d);
+      manip._ui = { key: null, dwell: 0, stableFrame: -100, board: null, region: null, btn: null };
     }
     return d;
   }
 
-  /** Nearest board hit along a ray, or null. Writes the point into _hitPoint. */
-  cast(origin, direction, far = 6) {
-    _ray.set(origin, direction);
-    _ray.far = far;
-    let best = null, bestDist = Infinity;
+  /** Per-frame board transforms (boards rarely move; this keeps the casts allocation-free). */
+  prepare() {
     for (let i = 0; i < this.boards.length; i++) {
       const b = this.boards[i];
-      if (!b.mesh.visible || !isShown(b.mesh)) continue;
-      _hits.length = 0;
-      _ray.intersectObject(b.mesh, false, _hits);
-      const h = _hits[0];
-      if (h && h.distance < bestDist && h.uv) {
-        bestDist = h.distance;
-        best = { board: b, distance: h.distance, u: h.uv.x, v: h.uv.y };
-        _hitPoint.copy(h.point);
+      b.hoverSeen = false;
+      b.shown = b.mesh.visible && isShown(b.mesh);
+      if (!b.shown) continue;
+      b.mesh.updateWorldMatrix(true, false);
+      b.inverse.copy(b.mesh.matrixWorld).invert();
+      b.quaternion.setFromRotationMatrix(b.mesh.matrixWorld);
+    }
+  }
+
+  /** Nearest board hit along a ray (front faces only), or null. Writes the point into _hitPoint. */
+  cast(origin, direction, far = 6) {
+    let best = null, bestDist = far;
+    for (let i = 0; i < this.boards.length; i++) {
+      const b = this.boards[i];
+      if (!b.shown) continue;
+      _local.copy(origin).applyMatrix4(b.inverse);
+      _dir.copy(direction).transformDirection(b.inverse);
+      if (_dir.z > -1e-6 || _local.z <= 0) continue;
+      const t = -_local.z / _dir.z;
+      if (t >= bestDist) continue;
+      const x = _local.x + _dir.x * t, y = _local.y + _dir.y * t;
+      if (Math.abs(x) > b.width / 2 || Math.abs(y) > b.height / 2) continue;
+      bestDist = t;
+      best = _hit;
+      best.board = b; best.distance = t; best.u = x / b.width + 0.5; best.v = y / b.height + 0.5;
+    }
+    if (best) _hitPoint.copy(direction).multiplyScalar(bestDist).add(origin);
+    return best;
+  }
+
+  /** Nearest push button whose cap the ray passes through, or null. */
+  castButtons(origin, direction, far) {
+    let best = null, bestDist = far;
+    for (let s = 0; s < this.buttonSources.length; s++) {
+      const list = this.buttonSources[s].buttons;
+      for (let i = 0; i < list.length; i++) {
+        const btn = list[i];
+        if (btn.enabled === false || !btn.group.visible) continue;
+        _center.set(0, 0.035, 0).applyMatrix4(btn.group.matrixWorld);
+        _center.sub(origin);
+        const t = _center.dot(direction);
+        if (t <= 0.02 || t >= bestDist) continue;
+        const r = btn.radius * 1.3 + 0.005;
+        if (_center.lengthSq() - t * t > r * r) continue;
+        bestDist = t;
+        best = _bhit;
+        best.btn = btn; best.distance = t;
       }
     }
     return best;
@@ -147,41 +206,83 @@ export class RayUI {
   hideDots() { for (const d of this.dots.values()) d.visible = false; }
 
   update(manips, clickRay) {
-    for (let i = 0; i < this.boards.length; i++) this.boards[i].hoverSeen = false;
+    this.frame++;
+    this.prepare();
 
     for (let i = 0; i < manips.length; i++) {
       const m = manips[i];
       const xr = m.mode === 'controller' || m.mode === 'hand';
       const dot = xr ? this.dotFor(m) : null;
+      const ui = m._ui;
       if (dot) dot.visible = false;
-      if (!m.active || m.tracked === false) continue;
+      m.uiHitDistance = Infinity;
+      m.uiAim = false;
+      if (!m.active || m.tracked === false) { if (ui) { ui.key = null; ui.dwell = 0; ui.stableFrame = -100; } continue; }
 
       // Fingertip / controller-tip poke: select when the tip crosses the board plane.
       if (xr && !m.held) this.pokeBoards(m);
 
-      m.uiHitDistance = Infinity;
-      if (m.held || !m.rayValid) continue;
+      if (m.held || !m.rayValid) { if (ui) { ui.key = null; ui.dwell = 0; } continue; }
       const hit = this.cast(m.rayOrigin, m.rayDirection);
-      if (!hit) continue;
-      m.uiHitDistance = hit.distance; // boards block distance grabs behind them (see GrabSystem)
-      const region = hit.board.regionAtUV(hit.u, hit.v);
-      if (region && region.enabled !== false) { hit.board.setHover(region); hit.board.hoverSeen = true; }
-      if (dot) {
-        dot.position.copy(_hitPoint);
-        hit.board.mesh.getWorldQuaternion(dot.quaternion);
+      if (!xr) {
+        // Desktop mouse: hover highlight only (clicks arrive as clickRay).
+        const r = hit ? hit.board.regionAtUV(hit.u, hit.v) : null;
+        if (r && r.enabled !== false) { hit.board.setHover(r); hit.board.hoverSeen = true; }
+        continue;
+      }
+      if (hit) m.uiHitDistance = hit.distance; // boards block distance grabs behind them (see GrabSystem)
+      const bhit = this.castButtons(m.rayOrigin, m.rayDirection, hit ? hit.distance : BUTTON_FAR);
+      if (!hit && !bhit) { ui.key = null; ui.dwell = 0; continue; }
+      const distance = bhit ? bhit.distance : hit.distance;
+
+      // May this hand use the pointer right now?
+      const reaching = (m.nearDistance ?? Infinity) < NEAR_BLOCK || (m.hovered && !m.hoverDistant);
+      const canPoint = m.pointing !== false && !reaching;
+      if (canPoint) {
+        const region = bhit ? null : hit.board.regionAtUV(hit.u, hit.v);
+        const liveRegion = region && region.enabled !== false ? region : null;
+        const key = bhit ? bhit.btn : (liveRegion || hit.board);
+        if (key === ui.key) ui.dwell++; else { ui.key = key; ui.dwell = 0; }
+        if (ui.dwell >= DWELL_FRAMES) {
+          ui.stableFrame = this.frame;
+          ui.btn = bhit ? bhit.btn : null;
+          ui.board = bhit ? null : hit.board;
+          ui.region = liveRegion;
+        }
+        // Feedback: highlight, a dot on the target and (drawn by XRInput) the ray up to it.
+        m.uiAim = true;
+        m.uiAimDistance = distance;
+        if (bhit) {
+          dot.position.copy(m.rayDirection).multiplyScalar(distance).add(m.rayOrigin);
+          dot.quaternion.setFromRotationMatrix(bhit.btn.group.matrixWorld);
+          dot.rotateX(-Math.PI / 2); // the circle faces +Z; a button's top faces its +Y
+        } else {
+          if (liveRegion) { hit.board.setHover(liveRegion); hit.board.hoverSeen = true; }
+          dot.position.copy(_hitPoint);
+          dot.quaternion.copy(hit.board.quaternion);
+        }
         dot.translateZ(0.004);
         dot.visible = true;
-      }
-      // A closed-fist (palm) grab is not a pointing gesture: never a UI click.
-      if (xr && m.grabStarted && (m.mode === 'controller' || m.allowDistant !== false)) {
-        // Something grabbable in front of the board wins the press.
+      } else { ui.key = null; ui.dwell = 0; }
+
+      if (m.grabStarted) {
+        // Something grabbable in front of the target wins the press.
         const cand = this.grab.findCandidate(m);
-        if (cand && (!cand.distant || cand.distance < hit.distance)) continue;
+        if (cand && (!cand.distant || cand.distance < distance)) continue;
+        // Otherwise the press ends here: it is never also a grab, and it acts
+        // only when it was a deliberate, steady aim.
         m.grabStarted = false;
-        if (region) {
-          hit.board.select(region, m);
+        if (!canPoint || this.frame - ui.stableFrame > STABLE_FRAMES) continue;
+        if (ui.btn) {
+          ui.btn.press();
+          ui.btn.cap.position.y = 0.022;
+          m.pulse(0.4, 25);
+        } else if (ui.region) {
+          ui.board.select(ui.region, m);
           m.pulse(0.4, 25);
         }
+        ui.stableFrame = -100; // one press, one action
+        ui.dwell = 0;
       }
     }
 
@@ -203,9 +304,8 @@ export class RayUI {
   pokeBoards(m) {
     for (let i = 0; i < this.boards.length; i++) {
       const b = this.boards[i];
-      if (!b.mesh.visible || !isShown(b.mesh)) { b.poke.delete(m); continue; }
-      _local.copy(m.tip);
-      b.mesh.worldToLocal(_local);
+      if (!b.shown) { b.poke.delete(m); continue; }
+      _local.copy(m.tip).applyMatrix4(b.inverse);
       const inside = Math.abs(_local.x) < b.width / 2 && Math.abs(_local.y) < b.height / 2;
       const prev = b.poke.get(m);
       const z = _local.z - m.tipRadius;

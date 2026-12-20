@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Physics, FIXED_DT } from './engine/physics.js';
 import { XRInput, DesktopInput } from './engine/input.js';
 import { GrabSystem, PokeSystem } from './engine/grab.js';
+import { InputModels } from './engine/xr-visuals.js';
 import { Sfx } from './engine/audio.js';
 import { buildWorld } from './game/world.js';
 import { setupEnvironment } from './engine/env.js';
@@ -11,6 +12,7 @@ import { PerfOverlay } from './engine/perf.js';
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');
 const SHOW_STATS = params.has('stats');
+const TARGET_FPS = 72;
 
 // ---------- Renderer / scene ----------
 // antialias: in XR three renders into a 4x multisampled target that the Quest
@@ -36,13 +38,13 @@ renderer.xr.setFramebufferScaleFactor(1.0);
 renderer.xr.setFoveation(1.0);
 renderer.xr.addEventListener('sessionstart', () => {
   const session = renderer.xr.getSession();
-  // Prefer 90 Hz (Quest Pro supports 72/90): matches the 1/90 physics step.
+  // 72 Hz is the frame budget this game is built for (13.9 ms). The Quest browser
+  // starts WebXR sessions at 90 Hz when it can, so ask for 72 explicitly: a steady
+  // 72 is far smoother than a 90 that sometimes misses.
   try {
     const rates = session && session.supportedFrameRates;
-    if (rates && session.updateTargetFrameRate) {
-      const list = Array.from(rates);
-      const target = list.includes(90) ? 90 : null;
-      if (target && session.frameRate !== target) session.updateTargetFrameRate(target).catch(() => {});
+    if (rates && session.updateTargetFrameRate && Array.from(rates).includes(TARGET_FPS) && session.frameRate !== TARGET_FPS) {
+      session.updateTargetFrameRate(TARGET_FPS).catch(() => {});
     }
   } catch (e) { /* optional feature */ }
   physics.requestShadowUpdate();
@@ -67,13 +69,17 @@ const physics = new Physics();
 const world = buildWorld(scene, physics);
 const sfx = new Sfx();
 const grab = new GrabSystem(physics, scene);
-const poke = new PokeSystem(physics);
+const poke = new PokeSystem(physics, grab);
 const xrInput = new XRInput(renderer, rig);
 for (const v of xrInput.worldVisuals) scene.add(v);
 const desktop = new DesktopInput(camera, renderer.domElement);
 const game = new Game({ scene, physics, grab, sfx });
 if (TEST_MODE) game.autoAdvance = false;
 poke.setManipulators(xrInput.manipulators);
+// The pointing ray presses the console buttons and the level buttons alike.
+game.rayui.buttonSources = [game.ui, game.props];
+// Controller models compile their shaders off the render path before they are shown.
+InputModels.prepare = (object) => (renderer.compileAsync ? renderer.compileAsync(object, camera, scene) : null);
 
 // Held objects are drawn at their live physics pose (no interpolation lag behind the hand).
 grab.on('grab', (body) => { sfx.grab(); physics.setInterpolated(body, false); });
@@ -85,15 +91,32 @@ if (params.has('level') || TEST_MODE) game.load(Number.isFinite(startLevel) ? st
 
 // ---------- Locomotion (controllers) ----------
 const loco = { snapReady: { left: true, right: true } };
+// Face buttons act only when held: a brush of the thumb must not wipe the level.
+const HOLD_TO_CONFIRM = 0.7; // seconds
+const faceHold = { left: { a: 0, b: 0 }, right: { a: 0, b: 0 }, none: { a: 0, b: 0 } };
 const _rigPrev = new THREE.Vector3(), _held = new THREE.Vector3(), _heldQ = new THREE.Quaternion(), _turnQ = new THREE.Quaternion();
 const _head = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
 function clampRig() {
   rig.position.x = THREE.MathUtils.clamp(rig.position.x, -4, 4);
   rig.position.z = THREE.MathUtils.clamp(rig.position.z, -4, 4);
 }
+/** Returns true once, when a face button has been held long enough (never while something is in a hand). */
+function heldLongEnough(m, key, dt, notice) {
+  const h = faceHold[m.side] || faceHold.none;
+  if (!m.buttons[key] || grab.holds.size > 0 || game.mode === 'menu') { h[key] = 0; return false; }
+  if (h[key] < 0) return false; // already fired: wait for the button to come up
+  if (h[key] === 0) { m.pulse(0.25, 20); if (game.mode === 'level') game.flashNotice(notice); }
+  h[key] += dt;
+  if (h[key] < HOLD_TO_CONFIRM) return false;
+  h[key] = -1;
+  m.pulse(0.8, 60);
+  return true;
+}
 function locomotion(dt) {
   let moved = false;
-  for (const m of xrInput.manipulators) {
+  const manips = xrInput.manipulators;
+  for (let i = 0; i < manips.length; i++) {
+    const m = manips[i];
     if (!m.active || m.tracked === false || m.mode !== 'controller') continue;
     const sx = m.stick.x, sy = m.stick.y;
     if (m.side === 'right') {
@@ -141,8 +164,8 @@ function locomotion(dt) {
         moved = true;
       }
     }
-    if (m.buttons.aStarted) game.reset();
-    if (m.buttons.bStarted) game.next();
+    if (heldLongEnough(m, 'a', dt, 'Tieni premuto A / X per ricominciare')) game.reset();
+    if (heldLongEnough(m, 'b', dt, 'Tieni premuto B / Y per il prossimo esperimento')) game.next();
   }
   if (!moved) xrInput.rigVelocity.set(0, 0, 0);
 }
@@ -192,6 +215,7 @@ async function startSession(mode) {
     await renderer.xr.setSession(session);
     currentSession = session;
     desktop.enabled = false;
+    grab.setHover(desktop.manip, null);
     overlay.classList.add('hidden');
     hud.classList.add('hidden');
     crosshair.classList.add('hidden');
@@ -206,10 +230,13 @@ async function startSession(mode) {
 
 function onSessionEnd() {
   game.rayui.hideDots();
+  xrInput.hidePointers();
   currentSession = null;
   // Drop anything still held by XR hands so it doesn't hang in mid-air.
   for (const m of xrInput.manipulators) {
     if (m.held) grab.release(m, false);
+    grab.setHover(m, null);
+    m.pokeBlock = null;
     m.history.length = 0;
     m.velocity.set(0, 0, 0);
     m.angularVelocity.set(0, 0, 0);
@@ -254,6 +281,7 @@ if (TEST_MODE) overlay.classList.add('hidden');
 const timer = new THREE.Timer();
 let time = 0;
 const _clickRay = { origin: new THREE.Vector3(), direction: new THREE.Vector3(), consumed: false };
+const desktopManips = [desktop.manip];
 
 // Optional perf readout (?stats), floating left of the info panel.
 let perf = null;
@@ -264,7 +292,37 @@ if (SHOW_STATS) {
   scene.add(perf.mesh);
 }
 
+// Where the JS time of a frame goes (milliseconds): sums and worst cases since the
+// last reset(). Read by tests/xr/perf-probe.mjs; six clock reads per frame.
+const frameStats = {
+  now: () => performance.now(), // replaceable: the test harness runs the page on a virtual clock
+  frames: 0, steps: 0,
+  input: 0, game: 0, grab: 0, physics: 0, render: 0, total: 0,
+  maxInput: 0, maxGame: 0, maxGrab: 0, maxPhysics: 0, maxRender: 0, maxTotal: 0,
+  calls: 0, triangles: 0, maxCalls: 0, maxTriangles: 0,
+  add(input, gameMs, grabMs, physicsMs, renderMs, steps) {
+    const total = input + gameMs + grabMs + physicsMs + renderMs;
+    this.frames++; this.steps += steps || 0;
+    this.input += input; this.game += gameMs; this.grab += grabMs; this.physics += physicsMs; this.render += renderMs; this.total += total;
+    if (input > this.maxInput) this.maxInput = input;
+    if (gameMs > this.maxGame) this.maxGame = gameMs;
+    if (grabMs > this.maxGrab) this.maxGrab = grabMs;
+    if (physicsMs > this.maxPhysics) this.maxPhysics = physicsMs;
+    if (renderMs > this.maxRender) this.maxRender = renderMs;
+    if (total > this.maxTotal) this.maxTotal = total;
+    // renderer.info is reset by each render() call: in XR one call draws both eyes (plus the shadow pass, when it ran).
+    const r = renderer.info.render;
+    this.calls += r.calls; this.triangles += r.triangles;
+    if (r.calls > this.maxCalls) this.maxCalls = r.calls;
+    if (r.triangles > this.maxTriangles) this.maxTriangles = r.triangles;
+  },
+  reset() {
+    for (const k in this) if (typeof this[k] === 'number') this[k] = 0;
+  },
+};
+
 function frame(timestamp) {
+  const t0 = frameStats.now();
   timer.update(timestamp);
   let dt = Math.min(timer.getDelta(), 0.05);
   const inXR = renderer.xr.isPresenting;
@@ -285,12 +343,11 @@ function frame(timestamp) {
   if (inXR) {
     // Move the rig first so this frame's hand poses already include it.
     locomotion(dt);
-    rig.updateMatrixWorld(true);
     xrInput.update(time);
     manips = xrInput.manipulators;
   } else {
     desktop.update(dt, time);
-    manips = [desktop.manip];
+    manips = desktopManips;
     if (desktop.enabled && desktop.consumeClick()) {
       _clickRay.origin.copy(desktop.manip.rayOrigin);
       _clickRay.direction.copy(desktop.manip.rayDirection);
@@ -300,48 +357,42 @@ function frame(timestamp) {
     if (desktop.consumeReset()) game.reset();
   }
 
+  const t1 = frameStats.now();
   // Overlay showing (not in XR, desktop not active): freeze level timers and hints.
   game.update(dt, manips, clickRay, !inXR && !desktop.enabled && !TEST_MODE);
   if (clickRay && clickRay.consumed) desktop.manip.grabStarted = false;
+  const t2 = frameStats.now();
   grab.update(manips, dt);
-  let t0 = performance.now();
+  const t3 = frameStats.now();
   const steps = physics.update(dt);
-  const physicsMs = performance.now() - t0;
-  updateRayVisuals();
-  t0 = performance.now();
+  // Things that follow physics objects or this frame's hover state.
+  grab.syncVisuals();
+  if (inXR) xrInput.updatePointers();
+  const t4 = frameStats.now();
   renderFrame(dt);
-  if (perf) perf.update(dt, physicsMs, performance.now() - t0, steps);
+  const t5 = frameStats.now();
+  frameStats.add(t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, steps);
+  if (perf) perf.update(dt, t4 - t3, t5 - t4, steps);
 }
 
-// Safety net for shadow casters that move outside the physics links (button caps,
-// level animations): refresh the shadow map at least this often.
+// The shadow map is re-rendered only when something that casts a shadow moved,
+// and then at most every second frame (a shadow 14 ms late is invisible; a
+// second scene pass every frame while carrying something is not free).
+// Safety net for casters that move outside the physics links (button caps,
+// level animations): refresh at least once a second.
 const SHADOW_REFRESH = 1.0;
+const SHADOW_MIN_FRAMES = 2;
 let shadowAge = 0;
+let shadowFrames = SHADOW_MIN_FRAMES;
 function renderFrame(dt = 0) {
   shadowAge += dt;
-  if (physics.consumeShadowUpdate() || shadowAge >= SHADOW_REFRESH) {
+  shadowFrames++;
+  if (shadowFrames >= SHADOW_MIN_FRAMES && (physics.consumeShadowUpdate() || shadowAge >= SHADOW_REFRESH)) {
     renderer.shadowMap.needsUpdate = true;
     shadowAge = 0;
+    shadowFrames = 0;
   }
   renderer.render(scene, camera);
-}
-
-function updateRayVisuals() {
-  for (const slot of xrInput.slots) {
-    const m = slot.manip;
-    const { rayLine, rayDot } = slot.visuals;
-    const show = renderer.xr.isPresenting && m.active && m.rayValid && !m.held;
-    const distantHover = show && m.hovered && grab.findCandidate && m.hovered;
-    rayLine.visible = !!show && (m.mode === 'controller' || !!distantHover);
-    rayDot.visible = false;
-    if (distantHover) {
-      const mesh = m.hovered.userData.mesh;
-      if (mesh) {
-        rayDot.position.copy(mesh.position);
-        rayDot.visible = m.position.distanceTo(mesh.position) > 0.2;
-      }
-    }
-  }
 }
 
 // Compile every shader up front (including objects that start hidden: confetti,
@@ -369,13 +420,19 @@ async function warmUp() {
   restore();
 }
 
+// The hand models are fetched and parked (hidden) in the scene before the warm-up,
+// so their geometry, skeleton and shader are ready long before the first time the
+// controllers are put down. A slow or failed download never blocks the game.
+const handsLoaded = InputModels.preload().then((park) => { if (park && !park.parent) scene.add(park); }).catch(() => {});
+const handsOrTimeout = Promise.race([handsLoaded, new Promise((resolve) => setTimeout(resolve, 4000))]);
+
 if (TEST_MODE) {
   warmUp();
   checkSupport();
 } else {
   btnDesktop.disabled = true;
   statusEl.textContent = 'Caricamento del laboratorio…';
-  warmUp().then(() => {
+  handsOrTimeout.then(warmUp).then(() => {
     renderFrame(); // uploads textures / geometry before the first visible frame
     btnDesktop.disabled = false;
     checkSupport();
@@ -385,7 +442,7 @@ if (TEST_MODE) {
 
 // ---------- Test harness (used by automated tests) ----------
 window.__game = {
-  game, physics, grab, THREE, camera, desktop, renderer,
+  game, physics, grab, poke, xrInput, rig, scene, frameStats, THREE, camera, desktop, renderer,
   levels: game.levels,
   load: (i) => game.load(i),
   /** Run the simulation headlessly for `seconds` (no input). */

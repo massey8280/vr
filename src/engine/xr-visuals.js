@@ -1,14 +1,28 @@
 import * as THREE from 'three';
 
 /**
- * Visuals for XR input: realistic controller / hand models (loaded lazily from
- * the vendored WebXR input profiles, with a graceful fallback to simple shapes)
- * and the distance-grab pointer (curved, fading ribbon + reticle).
+ * Visuals for XR input:
+ *  - controller models (vendored WebXR input profiles, with a primitive fallback
+ *    drawn by input.js until they are loaded and their shaders compiled);
+ *  - skinned cartoon-glove hands, preloaded before the session starts so their
+ *    first appearance costs no download and no shader compile;
+ *  - the pointer ray and its reticle;
+ *  - the outline around the object a press would grab.
+ * Nothing here allocates per frame.
  */
 
 // Resolved against the page, so it works from GitHub Pages sub-paths and offline.
 export const PROFILES_PATH = 'assets/input-profiles';
 const HAND_PATH = PROFILES_PATH + '/generic-hand/';
+
+export const HAND_JOINTS = [
+  'wrist',
+  'thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip',
+  'index-finger-metacarpal', 'index-finger-phalanx-proximal', 'index-finger-phalanx-intermediate', 'index-finger-phalanx-distal', 'index-finger-tip',
+  'middle-finger-metacarpal', 'middle-finger-phalanx-proximal', 'middle-finger-phalanx-intermediate', 'middle-finger-phalanx-distal', 'middle-finger-tip',
+  'ring-finger-metacarpal', 'ring-finger-phalanx-proximal', 'ring-finger-phalanx-intermediate', 'ring-finger-phalanx-distal', 'ring-finger-tip',
+  'pinky-finger-metacarpal', 'pinky-finger-phalanx-proximal', 'pinky-finger-phalanx-intermediate', 'pinky-finger-phalanx-distal', 'pinky-finger-tip',
+];
 
 // ---------- Lazy addon loading ----------
 let addonsPromise = null;
@@ -16,11 +30,9 @@ function loadAddons() {
   if (!addonsPromise) {
     addonsPromise = Promise.all([
       import('../../lib/addons/webxr/XRControllerModelFactory.js'),
-      import('../../lib/addons/webxr/XRHandMeshModel.js'),
       import('../../lib/addons/loaders/GLTFLoader.js'),
-    ]).then(([c, h, g]) => ({
+    ]).then(([c, g]) => ({
       XRControllerModelFactory: c.XRControllerModelFactory,
-      XRHandMeshModel: h.XRHandMeshModel,
       GLTFLoader: g.GLTFLoader,
     })).catch((e) => { console.warn('Modelli XR non disponibili:', e); return null; });
   }
@@ -28,36 +40,145 @@ function loadAddons() {
 }
 
 let controllerFactory = null;
-const handGltfCache = {}; // url -> gltf (shared with XRHandMeshModel's customCache format)
-const handGltfPending = {};
 
-function loadHandGltf(addons, handedness) {
-  const url = `${HAND_PATH}${handedness}.glb`;
-  if (handGltfCache[url]) return Promise.resolve(handGltfCache[url]);
-  if (!handGltfPending[url]) {
-    handGltfPending[url] = new Promise((resolve) => {
+// ---------- Hands ----------
+const GLOVE = new THREE.Color(0xf3efe8);
+const GLOVE_RIM = new THREE.Color(0x6f86b3);
+const GLOW_HOVER = new THREE.Color(0x58c8ff);
+const GLOW_GRAB = new THREE.Color(0xffa63d);
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
+
+/**
+ * Unlit cartoon glove: a light body with a soft top light and a darker rim (both
+ * from the view-space normal, so it looks the same under any scene lighting and
+ * costs no light loop), a coloured glow for hover / grab, and an alpha fade at
+ * the wrist instead of a flat cut.
+ */
+function makeHandMaterial() {
+  const mat = new THREE.MeshBasicMaterial({ color: GLOVE, transparent: true, toneMapped: false, fog: false });
+  mat.userData.glow = { value: new THREE.Color(0x000000) };
+  mat.userData.rim = { value: GLOVE_RIM.clone() };
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.handGlow = mat.userData.glow;
+    shader.uniforms.handRim = mat.userData.rim;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float handFade;\nvarying float vHandFade;\nvarying vec3 vHandN;\nvarying vec3 vHandV;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvHandFade = handFade;\nvHandN = normalize( transformedNormal );\nvHandV = normalize( - mvPosition.xyz );');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 handGlow;\nuniform vec3 handRim;\nvarying float vHandFade;\nvarying vec3 vHandN;\nvarying vec3 vHandV;')
+      .replace('#include <opaque_fragment>', [
+        'vec3 hn = normalize( vHandN );',
+        'float ndv = clamp( dot( hn, normalize( vHandV ) ), 0.0, 1.0 );',
+        'float rim = pow( 1.0 - ndv, 2.0 );',
+        'outgoingLight *= 0.80 + 0.20 * ( 0.5 + 0.5 * hn.y );',
+        'outgoingLight = mix( outgoingLight, handRim, rim * 0.85 );',
+        'outgoingLight += handGlow * ( 0.18 + 0.82 * rim );',
+        'diffuseColor.a *= vHandFade;',
+        'if ( diffuseColor.a < 0.03 ) discard;',
+        '#include <opaque_fragment>',
+      ].join('\n'));
+  };
+  mat.customProgramCacheKey = () => 'cartoon-hand';
+  return mat;
+}
+
+/** One skinned hand (left or right), driven by XR joint poses. */
+class HandMesh {
+  constructor(gltf, handedness) {
+    this.handedness = handedness;
+    const object = gltf.scene.children[0];
+    this.root = new THREE.Group();
+    this.root.name = 'hand-mesh-' + handedness;
+    this.root.add(object);
+    this.root.visible = false;
+    this.bones = [];
+    for (let i = 0; i < HAND_JOINTS.length; i++) this.bones.push(object.getObjectByName(HAND_JOINTS[i]) || null);
+    const mesh = object.getObjectByProperty('type', 'SkinnedMesh');
+    this.mesh = mesh;
+    this.material = makeHandMaterial();
+    this.glow = 0;
+    if (mesh) {
+      mesh.frustumCulled = false;
+      mesh.castShadow = false; // shadows are redrawn on demand; a moving hand would leave a stale one
+      mesh.receiveShadow = false;
+      mesh.renderOrder = 5;
+      this.addWristFade(object, mesh);
+      mesh.material = this.material;
+    }
+  }
+
+  /** Per-vertex alpha: 0 at the cut end of the forearm stub, 1 from the wrist joint on. */
+  addWristFade(object, mesh) {
+    object.updateMatrixWorld(true);
+    const wrist = this.bones[0], knuckle = this.bones[11] || this.bones[10];
+    const pos = mesh.geometry.attributes.position;
+    const fade = new Float32Array(pos.count).fill(1);
+    if (wrist && knuckle) {
+      wrist.getWorldPosition(_a);
+      knuckle.getWorldPosition(_b);
+      _b.sub(_a).normalize(); // wrist → fingers
+      let tMin = 0;
+      const t = new Float32Array(pos.count);
+      for (let i = 0; i < pos.count; i++) {
+        _c.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).sub(_a);
+        t[i] = _c.dot(_b);
+        if (t[i] < tMin) tMin = t[i];
+      }
+      // Fade over the stub behind the wrist (and at most the first centimetre of the hand).
+      const lo = tMin + 0.004, hi = Math.max(lo + 0.02, Math.min(0.012, tMin + 0.06));
+      for (let i = 0; i < pos.count; i++) fade[i] = THREE.MathUtils.smoothstep(t[i], lo, hi);
+    }
+    mesh.geometry.setAttribute('handFade', new THREE.BufferAttribute(fade, 1));
+  }
+
+  /** Copy the tracked joint poses (hand-space) onto the bones. */
+  update(joints) {
+    const bones = this.bones;
+    for (let i = 0; i < bones.length; i++) {
+      const bone = bones[i];
+      if (!bone) continue;
+      const j = joints[HAND_JOINTS[i]];
+      if (j && j.visible) {
+        bone.position.copy(j.position);
+        bone.quaternion.copy(j.quaternion);
+      }
+    }
+  }
+
+  /** state: 0 idle, 1 hovering, 2 grabbing. */
+  setState(state, dt) {
+    const target = state === 2 ? 0.5 : state === 1 ? 0.3 : 0;
+    this.glow += (target - this.glow) * Math.min(1, dt * 14);
+    this.material.userData.glow.value.copy(state === 2 ? GLOW_GRAB : GLOW_HOVER).multiplyScalar(this.glow);
+  }
+}
+
+const handMeshes = { left: null, right: null };
+let handsPromise = null;
+/** Holds preloaded hands that are not attached to a tracked hand (kept in the scene for the shader warm-up). */
+const handPark = new THREE.Group();
+handPark.name = 'hand-park';
+
+function loadHands() {
+  if (!handsPromise) {
+    handsPromise = loadAddons().then((addons) => {
+      if (!addons) return null;
       const loader = new addons.GLTFLoader();
-      loader.load(url, (gltf) => { handGltfCache[url] = gltf; resolve(gltf); }, undefined, (e) => {
-        console.warn('Modello mano non caricato:', e && e.message ? e.message : e);
-        resolve(null);
+      const one = (side) => new Promise((resolve) => {
+        loader.load(`${HAND_PATH}${side}.glb`, (gltf) => {
+          try {
+            const h = new HandMesh(gltf, side);
+            handMeshes[side] = h;
+            handPark.add(h.root);
+          } catch (e) { console.warn('Mano non disponibile:', e); }
+          resolve();
+        }, undefined, (e) => { console.warn('Modello mano non caricato:', e && e.message ? e.message : e); resolve(); });
       });
+      return Promise.all([one('left'), one('right')]);
     });
   }
-  return handGltfPending[url];
+  return handsPromise;
 }
-
-/** Object3D whose world-matrix update drives the skinned hand mesh (like three's XRHandModel). */
-class HandModel extends THREE.Object3D {
-  constructor() { super(); this.motionController = null; }
-  updateMatrixWorld(force) {
-    super.updateMatrixWorld(force);
-    if (this.motionController) this.motionController.updateMesh();
-  }
-}
-
-const HAND_COLOR = new THREE.Color(0xe6ebf2);
-const GLOW_HOVER = new THREE.Color(0x6fd3ff);
-const GLOW_GRAB = new THREE.Color(0xffb347);
 
 /**
  * Per-slot model manager. `grip` gets the controller model, `hand` the skinned hand.
@@ -70,34 +191,58 @@ export class InputModels {
     this.controllerRoot = new THREE.Group();
     this.controllerRoot.name = 'controller-model';
     grip.add(this.controllerRoot);
-    this.handModel = new HandModel();
+    this.handModel = new THREE.Group();
     this.handModel.name = 'hand-model';
     hand.add(this.handModel);
     this.controllerReady = false;
-    this.handReady = false;
-    this.handMaterial = null;
+    this.handMesh = null; // the HandMesh currently attached to this slot
     this.connectionId = 0;
     this.controllerModel = null;
-    this._glow = 0;
     InputModels.all.add(this);
   }
 
+  get handReady() { return this.handMesh !== null; }
+
+  /**
+   * Download the hand models (and the loaders) ahead of the session. Returns the
+   * group holding them: add it to the scene before compiling shaders.
+   */
+  static preload() { return loadHands().then(() => handPark); }
+
   connected(source) {
     const id = ++this.connectionId;
-    loadAddons().then((addons) => {
-      if (!addons || id !== this.connectionId) return;
-      if (source.hand) this.setupHand(addons, source, id);
-      else this.setupController(addons, source, id);
-    });
+    if (source.hand) {
+      const side = source.handedness === 'left' ? 'left' : 'right';
+      loadHands().then(() => { if (id === this.connectionId) this.attachHand(side); });
+    } else {
+      loadAddons().then((addons) => { if (addons && id === this.connectionId) this.setupController(addons, source, id); });
+    }
   }
 
   disconnected() {
     this.connectionId++;
     this.controllerReady = false;
-    this.handReady = false;
-    this.handModel.clear();
-    this.handModel.motionController = null;
-    this.handMaterial = null;
+    this.detachHand();
+  }
+
+  attachHand(side) {
+    const h = handMeshes[side];
+    if (!h) return;
+    // The same hand may still be attached to the other slot for a frame (sources swapped).
+    for (const m of InputModels.all) if (m !== this && m.handMesh === h) m.detachHand();
+    this.handModel.add(h.root);
+    h.root.visible = true;
+    h.glow = 0;
+    h.material.userData.glow.value.setRGB(0, 0, 0);
+    this.handMesh = h;
+  }
+
+  detachHand() {
+    const h = this.handMesh;
+    if (!h) return;
+    h.root.visible = false;
+    handPark.add(h.root);
+    this.handMesh = null;
   }
 
   setupController(addons, source, id) {
@@ -123,161 +268,247 @@ export class InputModels {
     scene.traverse((o) => {
       if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; }
     });
-    this.controllerReady = true;
+    const id = this.connectionId;
+    const show = () => {
+      scene.visible = true;
+      if (id === this.connectionId && scene.parent === this.controllerModel) this.controllerReady = true;
+    };
+    // Compile its shaders off the render path first (the primitive fallback is shown meanwhile).
+    if (InputModels.prepare) {
+      scene.visible = false;
+      Promise.resolve().then(() => InputModels.prepare(scene)).then(show, show);
+    } else show();
   }
 
-  setupHand(addons, source, id) {
-    const handedness = source.handedness === 'left' ? 'left' : 'right';
-    loadHandGltf(addons, handedness).then((gltf) => {
-      if (!gltf || id !== this.connectionId) return;
-      const url = `${HAND_PATH}${handedness}.glb`;
-      this.handModel.clear();
-      try {
-        this.handModel.motionController = new addons.XRHandMeshModel(
-          this.handModel, this.hand, HAND_PATH, handedness, null,
-          (object) => this.onHandLoaded(object), { [url]: gltf },
-        );
-      } catch (e) {
-        console.warn('Mano non disponibile:', e);
-        this.handModel.motionController = null;
-      }
-    });
-  }
-
-  onHandLoaded(object) {
-    const mesh = object.getObjectByProperty('type', 'SkinnedMesh');
-    if (!mesh) return;
-    // Light "lab glove" look; emissive is used for hover / grab feedback.
-    const mat = new THREE.MeshStandardMaterial({ color: HAND_COLOR, roughness: 0.62, metalness: 0.0, emissive: 0x000000 });
-    mesh.material = mat;
-    mesh.receiveShadow = false;
-    mesh.castShadow = false; // shadows are redrawn on demand; a moving hand would leave a stale shadow
-    this.handMaterial = mat;
-    this.handReady = true;
-  }
-
-  /** state: 0 idle, 1 hovering, 2 grabbing. */
-  setHandState(state, dt) {
-    const mat = this.handMaterial;
-    if (!mat) return;
-    const target = state === 2 ? 0.35 : state === 1 ? 0.18 : 0;
-    this._glow += (target - this._glow) * Math.min(1, dt * 14);
-    mat.emissive.copy(state === 2 ? GLOW_GRAB : GLOW_HOVER);
-    mat.emissiveIntensity = this._glow;
+  /** Per-frame hand update: joints → bones, hover / grab glow. */
+  updateHand(joints, state, dt) {
+    const h = this.handMesh;
+    if (!h) return;
+    h.update(joints);
+    h.setState(state, dt);
   }
 }
 InputModels.all = new Set();
+/** Optional async hook (set by main.js): compile an object's shaders before it is first drawn. */
+InputModels.prepare = null;
 
-// ---------- Pointer (curved fading ribbon + reticle) ----------
-const SEGMENTS = 24;
-const _p0 = new THREE.Vector3(), _p1 = new THREE.Vector3(), _p2 = new THREE.Vector3();
-const _pt = new THREE.Vector3(), _tan = new THREE.Vector3(), _toEye = new THREE.Vector3(), _side = new THREE.Vector3();
-const _prev = new THREE.Vector3();
+// ---------- Pointer (straight ray + reticle) ----------
+const RAY_SIDES = 6;
+const RAY_R0 = 0.0021; // radius at the hand (≈ 4 mm wide)
+const RAY_R1 = 0.0009;
 
+/** Unit ray along -Z (z 0 → -1), a thin tapered tube with the alpha profile baked into vertex colours. */
+function rayGeometry(profile) {
+  const rings = profile.length;
+  const pos = new Float32Array(rings * RAY_SIDES * 3);
+  const col = new Float32Array(rings * RAY_SIDES * 4);
+  for (let r = 0; r < rings; r++) {
+    const [t, alpha] = profile[r];
+    const radius = RAY_R0 + (RAY_R1 - RAY_R0) * t;
+    for (let s = 0; s < RAY_SIDES; s++) {
+      const a = (s / RAY_SIDES) * Math.PI * 2;
+      const i = r * RAY_SIDES + s;
+      pos[i * 3] = Math.cos(a) * radius; pos[i * 3 + 1] = Math.sin(a) * radius; pos[i * 3 + 2] = -t;
+      col[i * 4] = 1; col[i * 4 + 1] = 1; col[i * 4 + 2] = 1; col[i * 4 + 3] = alpha;
+    }
+  }
+  const idx = [];
+  for (let r = 0; r < rings - 1; r++) {
+    for (let s = 0; s < RAY_SIDES; s++) {
+      const a = r * RAY_SIDES + s, b = r * RAY_SIDES + (s + 1) % RAY_SIDES, c = a + RAY_SIDES, d = b + RAY_SIDES;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 4));
+  g.setIndex(idx);
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -0.5), 0.6);
+  return g;
+}
+let aimGeo = null, idleGeo = null, reticleGeo = null;
+const AIM_ALPHA = 0.8, IDLE_ALPHA = 0.32;
+const _zAxis = new THREE.Vector3(0, 0, -1);
+
+/**
+ * The pointing ray of one hand / controller.
+ *  - aim(): a clear straight ray from the hand to what it points at (UI or a
+ *    grabbable object), with an optional reticle on the target;
+ *  - idle(): a short faint stub that only shows where the controller points.
+ */
 export class Pointer {
   constructor() {
-    const n = SEGMENTS + 1;
-    const geom = new THREE.BufferGeometry();
-    this.positions = new Float32Array(n * 2 * 3);
-    this.colors = new Float32Array(n * 2 * 4);
-    const posAttr = new THREE.BufferAttribute(this.positions, 3);
-    posAttr.setUsage(THREE.DynamicDrawUsage);
-    const colAttr = new THREE.BufferAttribute(this.colors, 4);
-    colAttr.setUsage(THREE.DynamicDrawUsage);
-    geom.setAttribute('position', posAttr);
-    geom.setAttribute('color', colAttr);
-    const idx = [];
-    for (let i = 0; i < SEGMENTS; i++) {
-      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
-      idx.push(a, b, c, b, d, c);
+    if (!aimGeo) {
+      aimGeo = rayGeometry([[0, 0], [0.04, AIM_ALPHA], [0.9, AIM_ALPHA * 0.8], [1, AIM_ALPHA * 0.45]]);
+      idleGeo = rayGeometry([[0, 0], [0.15, IDLE_ALPHA], [0.5, IDLE_ALPHA * 0.5], [1, 0]]);
+      reticleGeo = new THREE.RingGeometry(0.011, 0.017, 28);
     }
-    geom.setIndex(idx);
-    this.ribbon = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({
-      vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+    this.ray = new THREE.Mesh(aimGeo, new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, fog: false,
     }));
-    this.ribbon.frustumCulled = false;
-    this.ribbon.visible = false;
-    this.ribbon.renderOrder = 10;
-    this.ribbon.name = 'pointer-ray';
+    this.ray.frustumCulled = false;
+    this.ray.visible = false;
+    this.ray.renderOrder = 12;
+    this.ray.name = 'pointer-ray';
+    // Facts for tests / debugging: world-space ends, width at the hand, peak alpha.
+    this.ray.userData.ray = { start: new THREE.Vector3(), end: new THREE.Vector3(), width: RAY_R0 * 2, alpha: 0, mode: 'none' };
 
     this.reticle = new THREE.Mesh(
-      new THREE.RingGeometry(0.011, 0.017, 28),
-      new THREE.MeshBasicMaterial({ color: 0xffc66d, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false }),
+      reticleGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffc66d, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false, fog: false }),
     );
     this.reticle.visible = false;
-    this.reticle.renderOrder = 11;
+    this.reticle.renderOrder = 13;
     this.reticle.name = 'pointer-reticle';
-    this.time = 0;
   }
 
-  get objects() { return [this.ribbon, this.reticle]; }
+  get objects() { return [this.ray, this.reticle]; }
+  /** @deprecated old name of the ray mesh */
+  get ribbon() { return this.ray; }
 
-  hide() { this.ribbon.visible = false; this.reticle.visible = false; }
+  hide() { this.ray.visible = false; this.reticle.visible = false; this.ray.userData.ray.mode = 'none'; }
 
-  /**
-   * Draw a ray. If `target` is given the ray bends onto it (distance-grab lock-on)
-   * and a reticle is shown; otherwise a short straight ray fades out.
-   */
-  update(origin, direction, target, eye, dt, color, idleLength = 0.7) {
-    this.time += dt;
-    const locked = !!target;
-    _p0.copy(origin);
-    if (locked) {
-      _p2.copy(target);
-      const d = _p0.distanceTo(_p2);
-      _p1.copy(direction).multiplyScalar(d * 0.5).add(_p0);
-    } else {
-      _p2.copy(direction).multiplyScalar(idleLength).add(_p0);
-      _p1.addVectors(_p0, _p2).multiplyScalar(0.5);
-    }
-    const pos = this.positions, col = this.colors;
-    const r = color.r, g = color.g, b = color.b;
-    const width0 = 0.0045, width1 = locked ? 0.0022 : 0.0012;
-    for (let i = 0; i <= SEGMENTS; i++) {
-      const t = i / SEGMENTS;
-      bezier(_pt, _p0, _p1, _p2, t);
-      if (i === 0) { bezier(_tan, _p0, _p1, _p2, 1 / SEGMENTS).sub(_pt); } else _tan.subVectors(_pt, _prev);
-      _prev.copy(_pt);
-      _toEye.subVectors(eye, _pt);
-      _side.crossVectors(_tan, _toEye);
-      const len = _side.length();
-      if (len > 1e-8) _side.multiplyScalar(1 / len); else _side.set(1, 0, 0);
-      const w = (width0 + (width1 - width0) * t) * 0.5;
-      const o = i * 6;
-      pos[o] = _pt.x - _side.x * w; pos[o + 1] = _pt.y - _side.y * w; pos[o + 2] = _pt.z - _side.z * w;
-      pos[o + 3] = _pt.x + _side.x * w; pos[o + 4] = _pt.y + _side.y * w; pos[o + 5] = _pt.z + _side.z * w;
-      // Alpha: fade in from the hand, fade out at the end when idle.
-      let a;
-      if (locked) a = 0.25 + 0.6 * smooth(Math.min(1, t * 1.6)) - 0.15 * Math.max(0, t - 0.9) * 10;
-      else a = 0.4 * smooth(Math.min(1, t * 6)) * (1 - smooth(t));
-      const c = i * 8;
-      col[c] = r; col[c + 1] = g; col[c + 2] = b; col[c + 3] = a;
-      col[c + 4] = r; col[c + 5] = g; col[c + 6] = b; col[c + 7] = a;
-    }
-    const geom = this.ribbon.geometry;
-    geom.attributes.position.needsUpdate = true;
-    geom.attributes.color.needsUpdate = true;
-    this.ribbon.visible = true;
+  place(origin, direction, length, geo, color, mode, alpha) {
+    const ray = this.ray;
+    if (ray.geometry !== geo) ray.geometry = geo;
+    ray.position.copy(origin);
+    ray.quaternion.setFromUnitVectors(_zAxis, direction);
+    ray.scale.set(1, 1, length);
+    ray.material.color.copy(color);
+    ray.visible = true;
+    const info = ray.userData.ray;
+    info.start.copy(origin);
+    info.end.copy(direction).multiplyScalar(length).add(origin);
+    info.alpha = alpha;
+    info.mode = mode;
+  }
 
-    if (locked) {
-      this.reticle.visible = true;
-      this.reticle.position.copy(_p2);
-      this.reticle.lookAt(eye);
-      const s = 1 + 0.12 * Math.sin(this.time * 7);
-      const dist = Math.max(0.4, eye.distanceTo(_p2));
-      this.reticle.scale.setScalar(s * dist * 0.9);
-      this.reticle.material.color.copy(color);
+  /** Ray to a target `distance` away; `reticle` draws a ring there, facing `eye`. */
+  aim(origin, direction, distance, color, reticle = false, eye = null) {
+    this.place(origin, direction, Math.max(0.02, distance), aimGeo, color, 'aim', AIM_ALPHA);
+    if (reticle && eye) {
+      const r = this.reticle;
+      r.position.copy(this.ray.userData.ray.end);
+      r.lookAt(eye);
+      r.scale.setScalar(Math.max(0.4, eye.distanceTo(r.position)) * 0.9);
+      r.material.color.copy(color);
+      r.visible = true;
     } else this.reticle.visible = false;
   }
+
+  /** Short faint stub (nothing under the ray). */
+  idle(origin, direction, color, length = 0.3) {
+    this.place(origin, direction, length, idleGeo, color, 'idle', IDLE_ALPHA);
+    this.reticle.visible = false;
+  }
 }
 
-function bezier(out, a, b, c, t) {
-  const u = 1 - t;
-  out.set(
-    u * u * a.x + 2 * u * t * b.x + t * t * c.x,
-    u * u * a.y + 2 * u * t * b.y + t * t * c.y,
-    u * u * a.z + 2 * u * t * b.z + t * t * c.z,
-  );
-  return out;
+// ---------- Hover outline ----------
+const OUTLINE_WIDTH = 0.0035; // metres
+const OUTLINE_NEAR = 0xffffff;
+const OUTLINE_FAR = 0xffedb5;
+let outlineDummy = null;
+let outlineNear = null, outlineFar = null; // shared by every outline: one shader, compiled in the warm-up
+const _size = new THREE.Vector3(), _center = new THREE.Vector3(), _scale = new THREE.Vector3();
+
+/**
+ * Cartoon outline (inverted hull) around one object: back faces of a slightly
+ * larger copy, drawn with the object's own geometry. It does not touch the
+ * object's materials, so it works with any shading and never washes colours out.
+ */
+export class HoverOutline {
+  constructor(scene) {
+    if (!outlineDummy) {
+      outlineDummy = new THREE.BufferGeometry();
+      outlineDummy.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+      // Normals too: three compiles a different shader variant for geometry with / without them.
+      outlineDummy.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
+    }
+    if (!outlineNear) {
+      outlineNear = new THREE.MeshBasicMaterial({ color: OUTLINE_NEAR, side: THREE.BackSide, toneMapped: false, fog: false });
+      outlineFar = new THREE.MeshBasicMaterial({ color: OUTLINE_FAR, side: THREE.BackSide, toneMapped: false, fog: false });
+    }
+    this.group = new THREE.Group();
+    this.group.name = 'hover-outline';
+    this.pool = [];
+    this.count = 0;
+    this.target = null;
+    this.distant = false;
+    this.makeShell(); // one shell exists from the start so its shader is part of the warm-up
+    scene.add(this.group);
+  }
+
+  makeShell() {
+    const m = new THREE.Mesh(outlineDummy, outlineNear);
+    m.matrixAutoUpdate = false;
+    m.visible = false;
+    m.frustumCulled = false;
+    m.userData.source = null;
+    m.userData.fix = new THREE.Matrix4();
+    this.pool.push(m);
+    this.group.add(m);
+    return m;
+  }
+
+  /** Outline `root` (a mesh or a group of meshes), or nothing. */
+  set(root, distant = false) {
+    if (distant !== this.distant) {
+      this.distant = distant;
+      const material = distant ? outlineFar : outlineNear;
+      for (const shell of this.pool) shell.material = material;
+    }
+    if (root === this.target) return;
+    this.target = root;
+    let n = 0;
+    if (root) {
+      root.traverse((o) => {
+        if (!o.isMesh || !o.geometry || o.isSkinnedMesh || o.isInstancedMesh) return;
+        const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+        if (mat && mat.transparent && o !== root) return; // labels, glows
+        const g = o.geometry;
+        if (!g.boundingBox) g.computeBoundingBox();
+        g.boundingBox.getSize(_size);
+        if (Math.min(_size.x, _size.y, _size.z) < 1e-4 && o !== root) return; // flat decals
+        g.boundingBox.getCenter(_center);
+        const shell = this.pool[n] || this.makeShell();
+        shell.material = this.distant ? outlineFar : outlineNear;
+        n++;
+        shell.geometry = g;
+        shell.userData.source = o;
+        // Grow by the outline width on every side, about the geometry's centre.
+        o.getWorldScale(_scale);
+        _scale.set(
+          1 + (2 * OUTLINE_WIDTH) / Math.max(1e-4, _size.x * Math.abs(_scale.x)),
+          1 + (2 * OUTLINE_WIDTH) / Math.max(1e-4, _size.y * Math.abs(_scale.y)),
+          1 + (2 * OUTLINE_WIDTH) / Math.max(1e-4, _size.z * Math.abs(_scale.z)),
+        );
+        shell.userData.fix.makeScale(_scale.x, _scale.y, _scale.z).setPosition(
+          _center.x * (1 - _scale.x), _center.y * (1 - _scale.y), _center.z * (1 - _scale.z),
+        );
+      });
+    }
+    for (let i = n; i < this.count; i++) {
+      const shell = this.pool[i];
+      shell.visible = false;
+      shell.geometry = outlineDummy; // do not keep level geometry alive
+      shell.userData.source = null;
+    }
+    this.count = n;
+    this.update();
+  }
+
+  /** Follow the object (call after the physics sync, before rendering). */
+  update() {
+    for (let i = 0; i < this.count; i++) {
+      const shell = this.pool[i];
+      const src = shell.userData.source;
+      let shown = !!src;
+      for (let o = src; o && shown; o = o.parent) if (!o.visible) shown = false;
+      shell.visible = shown;
+      if (!shown) continue;
+      src.updateWorldMatrix(true, false);
+      shell.matrix.multiplyMatrices(src.matrixWorld, shell.userData.fix);
+      shell.matrixWorldNeedsUpdate = true;
+    }
+  }
 }
-function smooth(t) { return t * t * (3 - 2 * t); }

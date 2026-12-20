@@ -206,7 +206,7 @@ test('01-enter-vr-menu', 'Enter VR → the menu is in front of the player', asyn
     t.check('info panel is hidden behind the menu', !s.boards.find((b) => b.name === 'info-panel').visible);
     t.check('two controller input sources', s.session.inputSources.length === 2 && s.session.inputSources.every((i) => !i.hand));
     t.data.frameRate = s.session.frameRate;
-    t.note(`session.frameRate = ${s.session.frameRate} Hz (90 Hz is the runtime default and the game also asks for it; the brief asks for a stable 72)`);
+    t.note(`session.frameRate = ${s.session.frameRate} Hz (the game asks the runtime for 72 Hz, the rate its 13.9 ms frame budget is built for)`);
     const init = await xr.evaluate(() => window.__xrh.lastSessionInit);
     t.data.sessionInit = init;
     // Controller models load asynchronously.
@@ -382,7 +382,7 @@ test('04-distance-grab', 'Point at the cube from the hip and pull it with the tr
     s = await xr.state();
     t.check('releasing the trigger drops it', sideManip(s, 'right').held === null);
     t.check('dropped with a still hand → falls straight down, no sideways fling', Math.hypot(s.objects[0].vel[0], s.objects[0].vel[2]) < 0.3,
-      `velocity 3 frames after release ${f3(s.objects[0].vel)} m/s; the controller's poke tip was ${cm(tipDepth)} inside the held cube and turns solid again on release`);
+      `velocity 3 frames after release ${f3(s.objects[0].vel)} m/s; the controller's poke tip was ${cm(tipDepth)} inside the held cube (it must stay non-solid until it is clear of the cube)`);
     // The obvious way to play level 1 with a controller: point, pull, hold it over the plate, let go.
     await xr.evaluate(() => window.__game.load(0));
     await xr.frames(10);
@@ -589,13 +589,13 @@ test('08-hand-pinch-grab-carry-release', 'Hands: pinch the cube, carry it, open 
     await xr.frames(6);
     const rows = await stopRecorder(xr);
     t.check('cube stays pinched while carried', rows.length > 0 && rows.every((x) => x.held), `${rows.filter((x) => !x.held).length} of ${rows.length} frames not held`);
-    // Lag of the drawn cube behind the raw fingers (the pose filter smooths the hand).
+    // Lag of the drawn cube behind the hand's grab point.
     s = await xr.state(); m = sideManip(s, 'right');
     const settledOffset = v.sub(s.objects[0].pos, m.position);
     let maxLag = 0;
     for (const row of rows) maxLag = Math.max(maxLag, v.dist(v.sub(row.mesh, row.hand), settledOffset));
     t.data.carryMaxLag = maxLag;
-    t.note(`hand carry at ~1.3 m/s: cube deviates up to ${cm(maxLag)} from its rest offset relative to the filtered hand pose`);
+    t.note(`hand carry at ~1.3 m/s: cube deviates up to ${cm(maxLag)} from its rest offset relative to the hand's grab point`);
     await look(xr, g.plate);
     await t.shot(xr, 'carry');
     const target = [g.plate[0], g.plate[1] + g.size / 2 + 0.004, g.plate[2]];
@@ -669,7 +669,7 @@ test('10-hand-ray-pinch-menu', 'Hands: point at a menu card and pinch', async (t
     t.check('hit dot is shown on the board', m.dotVisible);
     const vis = await xr.visuals();
     const ray = (vis.pointers['pointer-ray'] || []).find((r) => r.visible);
-    t.check('a pointer ray is drawn from the hand while aiming at the menu', !!ray, 'hands get no ray on UI boards: only an 8 mm dot on the board shows where they point');
+    t.check('a pointer ray is drawn from the hand while aiming at the menu', !!ray, ray ? `ray ${ray.mode}, ${(ray.length || 0).toFixed(2)} m long` : 'no ray drawn: only the dot on the board shows where the hand points');
     await xr.setHead(HEAD, [0, 0, 0, 1]); await xr.frames(2);
     await t.shot(xr, 'hand-aiming');
     // Does the aim hold while the fingers close? (a pinch moves the hand's ray on real devices)
@@ -711,7 +711,7 @@ test('11-hand-fist-and-point', 'Hands: closed fist grabs with the palm, never cl
     t.check('open hand: no grab', !m.grab, `curl=${m.curl.toFixed(2)} pinch=${m.pinch.toFixed(2)}`);
     const pinchOffset = v.sub(m.position, away);
     t.data.grabPointJump = v.dist(palmOffset, pinchOffset);
-    t.note(`the grab point jumps ${cm(v.dist(palmOffset, pinchOffset))} between the pinch point and the palm point when the fingers curl past 32%`);
+    t.note(`grab point: ${cm(v.dist(palmOffset, pinchOffset))} apart between an open hand and a fist (one grab point between thumb and index for every gesture, plus a palm probe)`);
     // Open hand over the cube so that the PALM point is 3 cm above it, then close the fist.
     const handPos = v.sub(v.add(top, [0, 0.03, 0]), palmOffset);
     await xr.moveInput('hand', 'right', { pos: v.add(handPos, [0, 0.2, 0]) }, 20);
@@ -731,7 +731,7 @@ test('11-hand-fist-and-point', 'Hands: closed fist grabs with the palm, never cl
     await xr.frames(6);
     s = await xr.state(); m = sideManip(s, 'right');
     t.check('closing the fist over the cube grabs it', m.held === 'weight', `held=${m.held} type=${m.grabType} curl=${m.curl.toFixed(2)}`);
-    t.check('the closing fingers do not shove the cube away before the grab registers (< 1.5 cm)', shovedBeforeGrab < 0.015, `cube pushed ${cm(shovedBeforeGrab)} by the index fingertip while the hand was closing (the fingertip stays solid until the palm point is within reach)`);
+    t.check('the closing fingers do not shove the cube away before the grab registers (< 1.5 cm)', shovedBeforeGrab < 0.015, `cube pushed ${cm(shovedBeforeGrab)} by the index fingertip while the hand was closing (a bending finger is not solid)`);
     await t.shot(xr, 'fist-closed');
     if (m.held) {
       await xr.moveInput('hand', 'right', { pos: v.add(handPos, [0, 0.2, 0]) }, 16);
@@ -1169,7 +1169,7 @@ test('17-render-budget', 'Draw calls, triangles, shader compiles and frame-rate 
     t.check(`triangles per stereo frame ≤ ${BUDGET_TRIS}`, worstTris.triangles <= BUDGET_TRIS, `worst: "${worstTris.scene}" with ${worstTris.triangles}`);
     t.check('no shader program is compiled when a level is first opened (each compile is a visible hitch in the headset)', newProgramsTotal === 0, `${newProgramsTotal} new programs: ${hitches.join(', ')}`);
     const fr = (await xr.state()).session.frameRate;
-    t.check('session runs at the 72 Hz the frame budget was set for', fr === 72, `the session runs at ${fr} Hz = ${(1000 / fr).toFixed(1)} ms per frame instead of 13.9 ms (90 Hz is the runtime default and main.js also asks for it explicitly; 72 Hz has to be requested with updateTargetFrameRate(72))`);
+    t.check('session runs at the 72 Hz the frame budget was set for', fr === 72, `the session runs at ${fr} Hz = ${(1000 / fr).toFixed(1)} ms per frame instead of 13.9 ms (72 Hz has to be requested with updateTargetFrameRate(72) when the runtime starts at 90)`);
     const cfg = await xr.evaluate(() => {
       const r = window.__game.renderer;
       let sun = null; window.__game.game.scene.traverse((o) => { if (o.isDirectionalLight && o.castShadow) sun = o; });
@@ -1469,7 +1469,7 @@ test('22-push-with-controller', 'Physical presence: the controller tip nudges an
     await look(xr, g.cube);
     await t.shot(xr, 'after-slow-push');
     await pushOnce('fast swat with the controller', 2.0, 5);
-    t.note('Poke bodies are switched off whenever the grab point is within 5 cm of a grabbable (so that reaching does not knock things over): the side effect is that hands and controllers pass straight through every object they could grab.');
+    t.note('The tip is solid whenever nothing is held, the trigger is not touched and the tip is not just resting on what the hand is about to grab (2.5 cm of slack into a near-hovered object).');
     noErrors(t, xr);
   } finally { await xr.close(); }
 });
@@ -1562,42 +1562,64 @@ test('24-hands-after-locomotion', 'Move with the sticks, put the controllers dow
   } finally { await xr.close(); }
 });
 
-test('25-face-buttons', 'A / X reset the level, B / Y go to the next one', async (t) => {
+test('25-face-buttons', 'A / X held reset the level, B / Y held go to the next one; a tap, or a press while carrying something, does nothing', async (t) => {
   const xr = await start({ query: 'level=0' });
   try {
+    const holdButton = async (side, id, n) => { await xr.setButton(side, id, 1); await xr.frames(n); await xr.setButton(side, id, 0); await xr.frames(3); };
+    const HOLD = 60;   // 0.83 s: longer than the 0.7 s the game asks for
     const r = await controllerGrabCube(xr, t, 'squeeze');
     t.check('cube grabbed', r.held === 'weight');
     const c0 = await xr.getController('right');
     await xr.moveInput('controller', 'right', { pos: v.add(c0.pos, [0.2, 0.2, 0]) }, 14);
     await xr.frames(72);
     let s = await xr.state();
-    const before = s.elapsed;
+    let before = s.elapsed;
+    // The A button sits under the thumb of the hand that is squeezing.
+    await holdButton('right', 'a-button', HOLD);
+    s = await xr.state();
+    t.check('A held while carrying something does not reset', s.holds === 1 && sideManip(s, 'right').held === 'weight' && s.elapsed > before, `holds=${s.holds} elapsed ${before.toFixed(1)} → ${s.elapsed.toFixed(1)} s`);
+    await xr.setButton('right', 'squeeze', 0); await xr.frames(40);
+    s = await xr.state(); before = s.elapsed;
+    const dropped = s.objects[0].pos;
     await press(xr, 'right', 'a-button');
     s = await xr.state();
-    t.check('A resets the level: cube back at its start, nothing held', s.holds === 0 && sideManip(s, 'right').held === null && v.dist(s.objects[0].pos, r.g.cube) < 0.02 && s.elapsed < before, `holds=${s.holds} cube ${f3(s.objects[0].pos)} elapsed ${before.toFixed(1)} → ${s.elapsed.toFixed(1)} s`);
-    t.note('A / X wipe the level instantly, with no confirmation and no undo, even while an object is in the hand (the A button sits under the thumb of the hand that is squeezing).');
-    await xr.setButton('right', 'squeeze', 0); await xr.frames(3);
+    t.check('a tap on A does nothing', s.elapsed > before && v.dist(s.objects[0].pos, r.g.cube) > 0.05, `elapsed ${before.toFixed(2)} → ${s.elapsed.toFixed(2)} s, cube ${f3(s.objects[0].pos)} (dropped at ${f3(dropped)})`);
+    const notice = await xr.evaluate(() => window.__game.game.notice);
+    t.check('the tap explains itself in Italian ("Tieni premuto …")', /Tieni premuto/.test(notice || ''), String(notice));
+    await holdButton('right', 'a-button', 36);   // 0.5 s: not long enough
+    s = await xr.state();
+    t.check('A held for 0.5 s does nothing', s.elapsed > before, `elapsed ${s.elapsed.toFixed(2)} s`);
+    await holdButton('right', 'a-button', HOLD);
+    s = await xr.state();
+    t.check('A held for 0.8 s resets the level: cube back at its start', s.holds === 0 && v.dist(s.objects[0].pos, r.g.cube) < 0.02 && s.elapsed < 0.5, `holds=${s.holds} cube ${f3(s.objects[0].pos)} elapsed ${s.elapsed.toFixed(2)} s`);
+    await xr.setButton('right', 'a-button', 1); await xr.frames(200); 
+    s = await xr.state();
+    t.check('keeping A down resets only once', s.elapsed > 2.0, `elapsed ${s.elapsed.toFixed(2)} s after 2.8 s with the button down`);
+    await xr.setButton('right', 'a-button', 0); await xr.frames(3);
     const r2 = await controllerGrabCube(xr, t, 'squeeze');
     t.check('cube can be grabbed again after the reset', r2.held === 'weight', `held=${r2.held} hovered=${r2.hovered}`);
     await xr.setButton('right', 'squeeze', 0); await xr.frames(3);
-    await press(xr, 'left', 'x-button');
+    await holdButton('left', 'x-button', HOLD);
     s = await xr.state();
-    t.check('X (left) also resets', s.mode === 'level' && s.index === 0 && s.elapsed < 0.5, `elapsed ${s.elapsed.toFixed(2)}`);
-    await press(xr, 'right', 'b-button');
+    t.check('X (left) held also resets', s.mode === 'level' && s.index === 0 && s.elapsed < 0.5, `elapsed ${s.elapsed.toFixed(2)}`);
+    await holdButton('right', 'b-button', HOLD);
     s = await xr.state();
     t.check('B does nothing while the next level is locked', s.mode === 'level' && s.index === 0, `${s.mode} ${s.index}`);
     await xr.evaluate(() => { window.__game.game.progress.unlocked = 3; });
     await press(xr, 'right', 'b-button');
     s = await xr.state();
-    t.check('B opens the next unlocked level', s.index === 1, `index ${s.index}`);
-    await press(xr, 'left', 'y-button');
+    t.check('a tap on B does not change level', s.index === 0, `index ${s.index}`);
+    await holdButton('right', 'b-button', HOLD);
     s = await xr.state();
-    t.check('Y (left) opens the next level too', s.index === 2, `index ${s.index}`);
-    // In the menu the face buttons must not do anything destructive.
+    t.check('B held opens the next unlocked level', s.index === 1, `index ${s.index}`);
+    await holdButton('left', 'y-button', HOLD);
+    s = await xr.state();
+    t.check('Y (left) held opens the next level too', s.index === 2, `index ${s.index}`);
+    // In the menu the face buttons must not do anything.
     await xr.evaluate(() => window.__game.game.showMenu());
     await xr.frames(4);
-    await press(xr, 'right', 'a-button');
-    await press(xr, 'right', 'b-button');
+    await holdButton('right', 'a-button', HOLD);
+    await holdButton('right', 'b-button', HOLD);
     s = await xr.state();
     t.check('A / B do nothing in the menu', s.mode === 'menu', s.mode);
     noErrors(t, xr);
@@ -1698,6 +1720,280 @@ test('27-level-survey', 'Every level from the spawn point: what is out of reach,
     t.check('level buttons ("Via!", "Apri cancello", …) can be pressed by ray + trigger like the console buttons', rayFail === 0, `${rayFail} of ${buttons} level buttons ignore ray + trigger (they only react to a physical poke)`);
     t.check('level buttons are within a leaning arm of the spawn point', farButtons === 0, `${farButtons} of ${buttons} are farther than ${(ARM_REACH + LEAN).toFixed(2)} m from the shoulder`);
     t.note(`${farObjects} of ${objects} grabbable objects across the ${count} levels start beyond a leaning arm: they need the distance grab or a step toward the bench`);
+    noErrors(t, xr);
+  } finally { await xr.close(); }
+});
+
+test('28-ui-does-not-steal-grabs', 'The pointer clicks only on a deliberate aim: not while reaching for an object, not in passing', async (t) => {
+  const xr = await start({ query: 'level=0' });
+  try {
+    const g = await level0Geometry(xr);
+    const top = [g.cube[0], g.cube[1] + g.size / 2, g.cube[2]];
+    const menuChip = await xr.regionCenter({ board: 'info-panel', id: 'menu' });
+    const hintChip = await xr.regionCenter({ board: 'info-panel', id: 'hint' });
+    // 1. Hand a few centimetres from the cube (about to grab it) while its ray happens to cross the "Menu" chip.
+    await xr.setController('right', { quat: REACH_Q });
+    await xr.movePointTo('controller', 'right', v.add(top, [0, 0.07, 0]), { steps: 20 });
+    await xr.aimAt('controller', 'right', menuChip.pos, { settle: 8 });
+    let s = await xr.state(); let m = sideManip(s, 'right');
+    t.data.nearDistance = m.nearDistance;
+    t.check('set-up: the hand is within 10 cm of the cube and its ray crosses the "Menu" chip', m.nearDistance !== null && m.nearDistance < 0.1 && m.uiHitDistance !== null, `grab point ${cm(m.nearDistance ?? NaN)} from the cube, board hit at ${m.uiHitDistance === null ? 'none' : m.uiHitDistance.toFixed(2) + ' m'}`);
+    t.check('no UI pointer / highlight while reaching for an object', !m.uiAim && !m.dotVisible && !s.boards.find((b) => b.name === 'info-panel').hovered, `uiAim=${m.uiAim} dot=${m.dotVisible}`);
+    await press(xr, 'right', 'trigger');
+    s = await xr.state();
+    t.check('trigger next to the cube does not click the chip behind it', s.mode === 'level', s.mode);
+    // 2. A trigger pulled in the same frame the ray lands on a chip is not a click (no dwell).
+    await xr.setController('right', REST.right); await xr.frames(6);
+    await xr.aimAt('controller', 'right', hintChip.pos, { settle: 8 });
+    const aimed = await xr.getController('right');
+    s = await xr.state(); m = sideManip(s, 'right');
+    t.check('away from the cube the same ray highlights the chip', m.uiAim && m.dotVisible, `uiAim=${m.uiAim} dot=${m.dotVisible}`);
+    await xr.setController('right', { quat: REST.right.quat }); await xr.frames(8);
+    await xr.setController('right', { quat: aimed.quat });
+    await xr.setButton('right', 'trigger', 1); await xr.frames(4);
+    await xr.setButton('right', 'trigger', 0); await xr.frames(3);
+    s = await xr.state();
+    t.check('trigger pulled while the ray sweeps onto a chip does not click it', s.hintLevel === 0, `hintLevel ${s.hintLevel}`);
+    // 3. A steady aim followed by the trigger clicks, once.
+    await xr.frames(8);
+    await press(xr, 'right', 'trigger');
+    s = await xr.state();
+    t.check('steady aim + trigger clicks the chip', s.hintLevel === 1, `hintLevel ${s.hintLevel}`);
+    // 4. An object in front of the board wins the press.
+    await xr.evaluate(() => window.__game.load(0)); await xr.frames(10);
+    await xr.setController('right', REST.right); await xr.frames(4);
+    await xr.aimAt('controller', 'right', g.cube, { settle: 8 });
+    await press(xr, 'right', 'trigger', 30);
+    s = await xr.state();
+    t.check('trigger on a distant object never also clicks UI', s.mode === 'level' && s.hintLevel === 0, `mode=${s.mode} hint=${s.hintLevel}`);
+    noErrors(t, xr);
+  } finally { await xr.close(); }
+});
+
+test('29-hover-outline', 'What a press would grab gets an outline; its own colours are left alone', async (t) => {
+  const xr = await start({ query: 'level=0' });
+  try {
+    const g = await level0Geometry(xr);
+    const top = [g.cube[0], g.cube[1] + g.size / 2, g.cube[2]];
+    const look3 = () => xr.evaluate(() => {
+      const out = [];
+      window.__game.game.props.dynamics[0].mesh.traverse((o) => { if (o.isMesh && o.material && o.material.color) out.push([o.material.color.getHex(), o.material.emissive ? o.material.emissive.getHex() : 0, o.material.emissiveIntensity ?? 0]); });
+      return JSON.stringify(out);
+    });
+    const shownOutlines = async () => (await xr.visuals()).outlines.filter((o) => o.visible).length;
+    const mat0 = await look3();
+    t.check('nothing is outlined when no hand is near or pointing', (await shownOutlines()) === 0);
+    await xr.aimAt('controller', 'right', g.cube, { settle: 6 });
+    let s = await xr.state();
+    t.check('pointing at the cube from a distance outlines it', sideManip(s, 'right').hoverDistant === true && (await shownOutlines()) === 1, `hoverDistant=${sideManip(s, 'right').hoverDistant} outlines=${await shownOutlines()}`);
+    t.check('the cube keeps its own material (no glow that washes the colour out)', (await look3()) === mat0, `${mat0} → ${await look3()}`);
+    await look(xr, g.cube);
+    await t.shot(xr, 'far-outline');
+    await xr.setController('right', { quat: REACH_Q });
+    await xr.movePointTo('controller', 'right', v.add(top, [0, 0.02, 0]), { steps: 18 });
+    s = await xr.state();
+    t.check('reaching the cube outlines it (near)', sideManip(s, 'right').hovered === 'weight' && !sideManip(s, 'right').hoverDistant && (await shownOutlines()) === 1, `outlines=${await shownOutlines()}`);
+    await t.shot(xr, 'near-outline');
+    await xr.setButton('right', 'squeeze', 1); await xr.frames(4);
+    s = await xr.state();
+    t.check('a held object is not outlined', sideManip(s, 'right').held === 'weight' && (await shownOutlines()) === 0, `held=${sideManip(s, 'right').held} outlines=${await shownOutlines()}`);
+    t.check('holding does not change the material either', (await look3()) === mat0);
+    await xr.setButton('right', 'squeeze', 0); await xr.frames(3);
+    await xr.setController('right', REST.right); await xr.frames(6);
+    t.check('the outline goes away with the hand', (await shownOutlines()) === 0, `outlines=${await shownOutlines()}`);
+    noErrors(t, xr);
+  } finally { await xr.close(); }
+});
+
+test('30-hand-hold-is-rigid', 'Hands: moving the fingers while holding neither shifts nor drops the object', async (t) => {
+  const xr = await start({ query: 'level=0' });
+  try {
+    await xr.useHands();
+    await restHands(xr);
+    const g = await level0Geometry(xr);
+    const top = [g.cube[0], g.cube[1] + g.size / 2, g.cube[2]];
+    await xr.movePointTo('hand', 'right', v.add(top, [0, 0.2, 0.04]), { steps: 24, settle: 8 });
+    await xr.movePointTo('hand', 'right', v.add(top, [0, 0.015, 0]), { steps: 18, settle: 10 });
+    await pinchRamp(xr, 'right', 0, 1, 10);
+    await xr.frames(3);
+    const h0 = await xr.getHand('right');
+    await xr.moveInput('hand', 'right', { pos: v.add(h0.pos, [0.1, 0.2, 0.05]) }, 20);
+    await xr.frames(10);
+    let s = await xr.state();
+    t.check('cube pinched and lifted', sideManip(s, 'right').held === 'weight', `held=${sideManip(s, 'right').held}`);
+    const rest = s.objects[0].pos;
+    // Loosen and tighten the pinch without letting go.
+    let shift = 0, heldAll = true;
+    for (const p of [0.9, 0.8, 0.75, 0.8, 0.9, 1, 0.85, 1]) {
+      await xr.setHand('right', { pinch: p }); await xr.frames(2);
+      const st = await xr.state();
+      if (!st.objects[0].held) heldAll = false;
+      shift = Math.max(shift, v.dist(st.objects[0].pos, rest));
+    }
+    t.data.fingerShift = shift;
+    t.check('loosening and tightening the pinch does not drop the cube', heldAll);
+    t.check('…and does not move it (< 3 mm): the grab point is rigid with the wrist', shift < 0.003, `cube moved up to ${(shift * 1000).toFixed(1)} mm while the fingers moved`);
+    // One noisy frame with the fingers apart is not a release.
+    await xr.setHand('right', { pinch: 0.6 }); await xr.frames(1);
+    await xr.setHand('right', { pinch: 1 }); await xr.frames(3);
+    s = await xr.state();
+    t.check('a single frame with the fingers slightly apart does not drop it', s.objects[0].held, `pinch as the game saw it: ${sideManip(s, 'right').pinch.toFixed(2)}`);
+    // Opening the hand with the wrist still: the cube is let go where it is.
+    await pinchRamp(xr, 'right', 1, 0, 6);
+    await xr.frames(2);
+    s = await xr.state();
+    const side = Math.hypot(s.objects[0].vel[0], s.objects[0].vel[2]);
+    t.check('opening the fingers with a still wrist lets go', !s.objects[0].held);
+    t.check('…and the cube falls straight down (opening fingers are not hand velocity)', side < 0.1, `sideways speed ${side.toFixed(2)} m/s, velocity ${f3(s.objects[0].vel)}`);
+    noErrors(t, xr);
+  } finally { await xr.close(); }
+});
+
+test('31-tracking-loss', 'Tracking lost while holding: a slow hand keeps the object briefly then drops it; a fast hand was throwing', async (t) => {
+  const xr = await start({ query: 'level=0' });
+  try {
+    const r = await controllerGrabCube(xr, t, 'squeeze');
+    t.check('cube grabbed', r.held === 'weight');
+    const c0 = await xr.getController('right');
+    await xr.moveInput('controller', 'right', { pos: v.add(c0.pos, [0.1, 0.25, 0.05]) }, 20);
+    await xr.frames(20);
+    let s = await xr.state();
+    const held = s.objects[0].pos;
+    // Short drop-out (0.14 s) with a still hand.
+    await xr.setTracking('right', false);
+    await xr.frames(10);
+    s = await xr.state();
+    t.check('0.14 s without tracking: the cube is still held, frozen in place', s.objects[0].held && v.dist(s.objects[0].pos, held) < 0.005 && s.objects[0].speed < 0.05, `held=${s.objects[0].held} moved ${cm(v.dist(s.objects[0].pos, held))} speed ${s.objects[0].speed.toFixed(2)}`);
+    await xr.setTracking('right', true);
+    await xr.frames(4);
+    const c1 = await xr.getController('right');
+    await xr.moveInput('controller', 'right', { pos: v.add(c1.pos, [0.1, 0, 0]) }, 12);
+    await xr.frames(6);
+    s = await xr.state();
+    t.check('tracking back: the cube follows the hand again', s.objects[0].held && Math.abs(s.objects[0].pos[0] - held[0] - 0.1) < 0.01, `cube x ${held[0].toFixed(3)} → ${s.objects[0].pos[0].toFixed(3)}`);
+    // Long drop-out.
+    const before = s.objects[0].pos;
+    await xr.setTracking('right', false);
+    await xr.frames(40);
+    s = await xr.state();
+    const side = Math.hypot(s.objects[0].vel[0], s.objects[0].vel[2]);
+    t.check('0.55 s without tracking: the cube is dropped', !s.objects[0].held && s.holds === 0 && s.objects[0].pos[1] < before[1] - 0.02, `held=${s.objects[0].held} y ${before[1].toFixed(3)} → ${s.objects[0].pos[1].toFixed(3)}`);
+    t.check('…straight down, not thrown', side < 0.1, `sideways speed ${side.toFixed(2)} m/s`);
+    const vis = await xr.visuals();
+    t.check('an untracked controller is not drawn (no model frozen in the air)', !vis.slots.some((sl) => sl.gripVisible && sl.controllerModelMeshes > 0 && v.dist(sl.gripPos, c1.pos) < 0.3), JSON.stringify(vis.slots.map((sl) => [sl.gripVisible, sl.controllerModelMeshes])));
+    await xr.setButton('right', 'squeeze', 0);
+    await xr.setTracking('right', true);
+    await xr.frames(6);
+    // Fast hand: tracking is lost in the middle of a throw.
+    await xr.evaluate(() => window.__game.load(0)); await xr.frames(10);
+    const r2 = await controllerGrabCube(xr, t, 'squeeze');
+    t.check('cube grabbed again', r2.held === 'weight');
+    const c2 = await xr.getController('right');
+    await xr.moveInput('controller', 'right', { pos: v.add(c2.pos, [0, 0.25, 0.1]) }, 16);
+    await xr.frames(6);
+    const c3 = await xr.getController('right');
+    await xr.moveInput('controller', 'right', { pos: v.add(c3.pos, [0, 0.1, -0.4]) }, 12);   // ~2.5 m/s forward
+    await xr.setTracking('right', false);
+    await xr.frames(2);
+    s = await xr.state();
+    t.check('tracking lost mid-throw: the cube leaves at once with the hand\'s speed', !s.objects[0].held && s.objects[0].vel[2] < -1.5, `held=${s.objects[0].held} velocity ${f3(s.objects[0].vel)} m/s (hand was moving at ~2.5 m/s toward −z)`);
+    await xr.setTracking('right', true);
+    noErrors(t, xr);
+  } finally { await xr.close(); }
+});
+
+test('32-frame-rate-request', 'The session is asked for 72 Hz (never 90), also when the runtime starts at 90', async (t) => {
+  const xr = await launch({ render: RENDER, query: 'level=0' });
+  try {
+    // Make the emulated runtime start sessions at 90 Hz, as the Quest browser does, and record what the page asks for.
+    await xr.evaluate(() => {
+      const P = window.XRSession.prototype;
+      const orig = P.updateTargetFrameRate;
+      window.__fr = { calls: [] };
+      Object.defineProperty(P, 'frameRate', { configurable: true, get() { return this.__rate || 90; } });
+      Object.defineProperty(P, 'supportedFrameRates', { configurable: true, get() { return new Float32Array([72, 80, 90, 120]); } });
+      P.updateTargetFrameRate = function (rate) { window.__fr.calls.push(rate); this.__rate = rate; return orig ? orig.call(this, rate).catch(() => {}) : Promise.resolve(); };
+    });
+    await xr.enterVR();
+    await xr.frames(10);
+    const fr = await xr.evaluate(() => ({ calls: window.__fr.calls, rate: window.__game.renderer.xr.getSession().frameRate }));
+    t.check('the game asks for 72 Hz when the session starts at 90', fr.calls.includes(72), `updateTargetFrameRate calls: [${fr.calls.join(', ')}]`);
+    t.check('the game never asks for 90 Hz', !fr.calls.some((r) => r > 72), `calls: [${fr.calls.join(', ')}]`);
+    t.check('session ends up at 72 Hz', fr.rate === 72, `${fr.rate} Hz`);
+    await xr.exitVR();
+    await xr.frames(4);
+    await xr.evaluate(() => { window.__fr.calls.length = 0; Object.defineProperty(window.XRSession.prototype, 'frameRate', { configurable: true, get() { return this.__rate || 72; } }); });
+    await xr.enterVR();
+    await xr.frames(6);
+    const again = await xr.evaluate(() => window.__fr.calls);
+    t.check('a session that already runs at 72 Hz is left alone', again.length === 0, `calls: [${again.join(', ')}]`);
+    noErrors(t, xr);
+  } finally { await xr.close(); }
+});
+
+test('33-pointer-rules', 'The pointer ray: full length only on a target, a short faint stub otherwise, nothing for a closed or busy hand', async (t) => {
+  const xr = await start({ query: 'level=0' });
+  try {
+    const rayOf = async (side) => {
+      const s = await xr.state(); const m = sideManip(s, side);
+      const vis = await xr.visuals();
+      let best = null;
+      for (const r of vis.pointers['pointer-ray'] || []) if (r.visible && (!best || v.dist(r.start, m.rayOrigin) < v.dist(best.start, m.rayOrigin))) best = r;
+      return best && v.dist(best.start, m.rayOrigin) < 0.08 ? best : null;
+    };
+    const g = await level0Geometry(xr);
+    // Controller pointing at nothing (up and to the right, away from every panel and object).
+    await xr.setController('right', { pos: [0.3, 1.2, -0.2], quat: quatFromEuler(0.5, -1.2, 0) }); await xr.frames(8);
+    let ray = await rayOf('right');
+    t.check('controller pointing at nothing: a short faint stub (≤ 0.35 m, alpha ≤ 0.4)', !!ray && ray.mode === 'idle' && ray.length <= 0.35 && ray.peakAlpha <= 0.4, ray ? `${ray.mode} ${ray.length.toFixed(2)} m alpha ${ray.peakAlpha}` : 'no ray');
+    await xr.aimAt('controller', 'right', g.cube, { settle: 6 });
+    ray = await rayOf('right');
+    let s = await xr.state();
+    const dist = v.dist(sideManip(s, 'right').rayOrigin, g.cube);
+    t.check('controller on a grabbable: the ray runs to the object', !!ray && ray.mode === 'aim' && Math.abs(ray.length - dist) < 0.09, ray ? `${ray.mode} ${ray.length.toFixed(2)} m, cube centre ${dist.toFixed(2)} m away` : 'no ray');
+    await xr.setButton('right', 'trigger', 1); await xr.frames(30);
+    ray = await rayOf('right');
+    s = await xr.state();
+    t.check('while holding something there is no ray', sideManip(s, 'right').held === 'weight' && !ray, `held=${sideManip(s, 'right').held} ray=${ray ? ray.mode : 'none'}`);
+    await xr.setButton('right', 'trigger', 0); await xr.frames(20);
+    // Hands.
+    await xr.useHands();
+    await xr.setHand('left', { pos: [-0.2, 1.1, -0.25], quat: HAND_Q, pose: 'default', pinch: 0 });
+    await xr.setHand('right', { pos: [0.25, 1.2, -0.2], quat: quatFromEuler(-0.3, 0, 0), pose: 'default', pinch: 0 });
+    await xr.frames(12);
+    const chip = await xr.regionCenter({ board: 'info-panel', id: 'menu' });
+    await xr.aimAt('hand', 'right', chip.pos, { settle: 8 });
+    ray = await rayOf('right');
+    t.check('open hand aimed at a chip: the ray runs to the panel', !!ray && ray.mode === 'aim', ray ? `${ray.mode} ${ray.length.toFixed(2)} m` : 'no ray');
+    await xr.setHand('right', { pose: 'fist' }); await xr.frames(20);
+    ray = await rayOf('right');
+    s = await xr.state();
+    t.check('a fist has no ray and highlights nothing', !ray && !sideManip(s, 'right').uiAim && !s.boards.find((b) => b.name === 'info-panel').hovered, `ray=${ray ? ray.mode : 'none'} uiAim=${sideManip(s, 'right').uiAim}`);
+    t.check('…and has not clicked anything', s.mode === 'level', s.mode);
+    noErrors(t, xr);
+  } finally { await xr.close(); }
+});
+
+test('34-place-after-fast-move', 'Carry something quickly, stop, let go: it stays where it was put (a stop is not a throw)', async (t) => {
+  const xr = await start({ query: 'level=0' });
+  try {
+    for (const [label, stillFrames] of [['stop for 0.1 s', 7], ['stop for 0.05 s', 4]]) {
+      await xr.evaluate(() => window.__game.load(0)); await xr.frames(10);
+      await xr.setController('right', REST.right); await xr.frames(4);
+      const r = await controllerGrabCube(xr, t, 'squeeze');
+      t.check(`${label}: cube grabbed`, r.held === 'weight');
+      const c0 = await xr.getController('right');
+      await xr.moveInput('controller', 'right', { pos: v.add(c0.pos, [0, 0.2, 0]) }, 12);
+      await xr.frames(6);
+      const c1 = await xr.getController('right');
+      await xr.moveInput('controller', 'right', { pos: v.add(c1.pos, [0.5, 0, 0]) }, 14);   // ~2.6 m/s to the right
+      await xr.frames(stillFrames);
+      await xr.setButton('right', 'squeeze', 0);
+      await xr.frames(2);
+      const s = await xr.state();
+      const side = Math.hypot(s.objects[0].vel[0], s.objects[0].vel[2]);
+      t.check(`${label}, then release: the cube is not thrown`, !s.objects[0].held && side < 0.3, `sideways speed ${side.toFixed(2)} m/s two frames after release (the hand had been moving at 2.6 m/s)`);
+    }
     noErrors(t, xr);
   } finally { await xr.close(); }
 });

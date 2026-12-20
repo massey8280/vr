@@ -31,7 +31,8 @@ All'avvio si apre il **menu**: ogni esperimento sblocca il successivo e vale da 
 | Menu e pulsanti | punta e premi il grilletto, o tocca | punta e pizzica, o tocca col dito | clic |
 | Muoviti | stick sinistro | — | WASD |
 | Ruota | stick destro (a scatti) | — | tasto destro + mouse |
-| Reset livello | A / X, oppure il pulsante ↺ | pulsante ↺ col dito | R |
+| Reset livello | tieni premuto A / X (0,7 s), oppure il pulsante ↺ | pulsante ↺ col dito o puntando | R |
+| Livello successivo | tieni premuto B / Y (0,7 s) | — | — |
 
 ## Provarlo sul Quest
 WebXR funziona solo da **HTTPS** o da **localhost**.
@@ -50,3 +51,7 @@ Non serve una build: i moduli ES vengono caricati direttamente, e three.js r187 
 - `src/game/levels/`: un file per livello, che esporta `{ id, title, hint, setup(ctx) }`. `setup` restituisce `check()` e una funzione `solve()` usata dai test.
 
 `npm test` (oppure `node tests/run-tests.mjs`) apre il gioco in Chromium headless e controlla due cose per ogni livello: che non si completi da solo e che la soluzione automatica lo completi. Il test fallisce anche se compaiono errori in console.
+
+`node tests/xr/xr-tests.mjs` prova il gioco dentro una sessione WebXR emulata (un Quest Pro simulato con [IWER](https://github.com/meta-quest/immersive-web-emulation-runtime), incluso in `tests/vendor/`): controller, mani, presa, lancio, puntatore, menu, locomozione. `node tests/xr/xr-tests.mjs grab throw` esegue solo i test il cui identificativo contiene una delle parole; `--list` li elenca.
+
+`node tests/xr/perf-probe.mjs` misura il tempo JavaScript di ogni fotogramma XR (input, logica, presa, fisica, disegno) con la CPU rallentata 4 volte, nel menu, in tre livelli e nel laboratorio libero con 30 oggetti.

@@ -418,6 +418,31 @@ export async function setButton(page, side, id, value) {
 export async function setThumbstick(page, side, x, y) {
   await page.evaluate(([s, ax, ay]) => window.__xrh.input('controller', s).updateAxes('thumbstick', ax, ay), [side, x, y]);
 }
+/**
+ * Tracking loss without a disconnect (a hand that leaves the cameras' view, a
+ * controller held behind the back): the input source stays connected but the
+ * runtime returns no pose for it. setTracking(page, 'right', false) / (…, true).
+ */
+export async function setTracking(page, side, tracked) {
+  await page.evaluate(([sd, on]) => {
+    const H = window.__xrh;
+    if (!H.lost) {
+      H.lost = new Set();
+      const F = window.XRFrame.prototype;
+      const getPose = F.getPose, getJointPose = F.getJointPose;
+      const sources = (frame) => (frame.session ? frame.session.inputSources : []);
+      F.getPose = function (space, base) {
+        if (H.lost.size) for (const s of sources(this)) if (H.lost.has(s.handedness) && (space === s.gripSpace || space === s.targetRaySpace)) return null;
+        return getPose.call(this, space, base);
+      };
+      if (getJointPose) F.getJointPose = function (joint, base) {
+        if (H.lost.size) for (const s of sources(this)) if (H.lost.has(s.handedness) && s.hand) for (const j of s.hand.values()) if (j === joint) return null;
+        return getJointPose.call(this, joint, base);
+      };
+    }
+    if (on) H.lost.delete(sd); else H.lost.add(sd);
+  }, [side, tracked]);
+}
 export async function setConnected(page, kind, side, connected) {
   await page.evaluate(([k, s, c]) => { window.__xrh.input(k, s).connected = c; }, [kind, side, connected]);
 }
@@ -508,6 +533,8 @@ export async function state(page) {
       held: m.held ? (m.held.userData.kind || 'object') : null,
       hovered: m.hovered ? (m.hovered.userData.kind || 'object') : null,
       hoverDistant: m.hoverDistant, pinch: m.pinch, curl: m.curl, stick: [m.stick.x, m.stick.y],
+      indexCurl: m.indexCurl ?? null, pointing: m.pointing ?? null, pokeReady: m.pokeReady ?? null,
+      nearDistance: Number.isFinite(m.nearDistance) ? m.nearDistance : null, uiAim: !!m.uiAim,
       uiHitDistance: Number.isFinite(m.uiHitDistance) ? m.uiHitDistance : null,
       dotVisible: !!(game.rayui.dots.get(m) && game.rayui.dots.get(m).visible),
     }));
@@ -690,20 +717,19 @@ export async function visuals(page) {
       if (o.name !== 'pointer-ray' && o.name !== 'pointer-reticle') return;
       const e = { visible: shown(o), pos: wpos(o) };
       if (o.name === 'pointer-ray') {
-        // Ribbon: two vertices per segment; report where it starts and ends, its width and peak opacity.
-        const a = o.geometry.attributes.position.array, c = o.geometry.attributes.color.array;
-        const n = a.length / 6;
-        const mid = (i) => [(a[i * 6] + a[i * 6 + 3]) / 2, (a[i * 6 + 1] + a[i * 6 + 4]) / 2, (a[i * 6 + 2] + a[i * 6 + 5]) / 2];
-        e.start = mid(0); e.end = mid(n - 1);
-        e.startWidth = Math.hypot(a[0] - a[3], a[1] - a[4], a[2] - a[5]);
-        let peak = 0; for (let i = 3; i < c.length; i += 4) peak = Math.max(peak, c[i]);
-        e.peakAlpha = peak;
+        // The pointer publishes what it draws: world start / end, width at the base, opacity, mode.
+        const r = o.userData.ray;
+        e.start = [r.start.x, r.start.y, r.start.z]; e.end = [r.end.x, r.end.y, r.end.z];
+        e.startWidth = r.width; e.peakAlpha = r.alpha; e.mode = r.mode;
+        e.length = Math.hypot(e.end[0] - e.start[0], e.end[1] - e.start[1], e.end[2] - e.start[2]);
       } else e.scale = o.scale.x;
       (named[o.name] = named[o.name] || []).push(e);
     });
+    const outlines = [];
+    G.game.scene.traverse((o) => { if (o.name === 'hover-outline') { let n = 0; o.traverse((c) => { if (c.isMesh && shown(c)) n++; }); outlines.push({ visible: shown(o) && n > 0, meshes: n }); } });
     const jointMeshes = [];
     G.game.scene.children.forEach((o) => { if (o.isInstancedMesh) jointMeshes.push({ visible: o.visible, count: o.count }); });
-    return { slots: out, pointers: named, jointMeshes };
+    return { slots: out, pointers: named, jointMeshes, outlines };
   });
 }
 
@@ -825,6 +851,7 @@ export class XRHarness {
   setButton(side, id, value) { return setButton(this.page, side, id, value); }
   setThumbstick(side, x, y) { return setThumbstick(this.page, side, x, y); }
   setConnected(kind, side, c) { return setConnected(this.page, kind, side, c); }
+  setTracking(side, tracked) { return setTracking(this.page, side, tracked); }
   setHand(side, t) { return setHand(this.page, side, t); }
   getHand(side) { return getHand(this.page, side); }
   setHandPose(side, pose) { return setHandPose(this.page, side, pose); }
