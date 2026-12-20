@@ -18,7 +18,7 @@ export default {
   title: 'La grande macchina',
   goal: 'Ripara la macchina e premi «Avvia»: la pallina deve arrivare da sola nel cesto.',
   hint: 'Tre cose non vanno: manca un pezzo del percorso, il nastro gira nel verso sbagliato e i portali sono senza energia. Le luci in alto mostrano fin dove arriva la pallina.',
-  hint2: 'Appoggia l\'asse tra i due supporti dopo lo scivolo, sposta la leva del nastro verso di te (Avanti) e metti il peso da 2 kg sulla piastra «Energia». Poi premi «Avvia».',
+  hint2: 'Appoggia la canalina di legno sui due supporti grigi dopo lo scivolo, sposta la leva del nastro verso di te (Avanti) e metti il peso da 2 kg sulla piastra «Energia». Poi premi «Avvia».',
   stars: [90, 240],
   setup({ props, TABLE, COLORS, game }) {
     const T = TABLE.top; // 0.8
@@ -184,7 +184,7 @@ export default {
     }
     props.decor(lamps);
     let reached = 0; // stages lit in this run
-        let lampKey = -1;
+    let lampKey = -1;
     const setLamps = (k, t = 0) => {
       // k < 0: celebration rainbow
       if (k === lampKey && k >= 0) return;
@@ -243,7 +243,7 @@ export default {
     const banner = props.label('La grande macchina funziona!', { pos: [0, T + 0.95, -1.0], width: 0.7, height: 0.1, color: '#ffd84a', bg: 'rgba(14,18,28,0.85)' });
     banner.visible = false;
     const bursts = [[1.0, BASKET[0], T + 0.3, BASKET[1]], [2.0, A_POS[0], A_POS[1], A_POS[2]], [3.0, P0.x, P0.y + 0.1, Z], [4.2, 0, T + 0.9, -0.7]];
-    let burstIdx = 0;
+    let burstIdx = 0, partyRounds = 0;
 
     props.every((dt) => {
       belt.speed = lv.on ? 0.4 : -0.4;
@@ -259,9 +259,11 @@ export default {
         if (burstIdx < bursts.length && party >= bursts[burstIdx][0] && game.confetti) {
           const [, x, y, z] = bursts[burstIdx++];
           game.confetti.burst(new THREE.Vector3(x, y, z));
-          if (game.sfx && game.sfx.goal) game.sfx.goal();
+          // Chime only on the first round, so the repeats don't get noisy.
+          if (partyRounds === 0 && game.sfx && game.sfx.goal) game.sfx.goal();
         }
-        if (burstIdx >= bursts.length && party > 6) { burstIdx = 0; party = 0.5; }
+        // Repeat the confetti sequence a couple of times, then just the lights.
+        if (burstIdx >= bursts.length && party > 6 && partyRounds < 2) { burstIdx = 0; party = 0.5; partyRounds++; }
         return;
       }
 
@@ -284,7 +286,11 @@ export default {
       if (bp.distanceTo(anchor) > 0.04) { anchor.copy(bp); stillTime = 0; } else stillTime += dt;
       if (gone || lostTime > 0.8 || stillTime > 3) {
         let why;
-        if (reached <= 1) why = 'La pallina è caduta nel vuoto: manca un pezzo del percorso!';
+        const tp = plankE.body.position;
+        const troughNear = tp.x > -0.26 && tp.x < 0.16 && Math.abs(tp.z - Z) < 0.12 && tp.y > T + 0.06 && tp.y < DOCK_TOP + 0.1;
+        if (reached <= 1) why = troughNear
+          ? 'La pallina è caduta: la canalina deve poggiare su entrambi i supporti, dritta.'
+          : 'La pallina è caduta nel vuoto: manca un pezzo del percorso!';
         else if ((reached === 2 || reached === 3) && !lv.on) why = 'Il nastro gira nel verso sbagliato!';
         else if (reached === 2) why = 'La pallina non è arrivata sul nastro. Controlla la canalina!';
         else if (reached === 4 && !plate.active) why = 'I portali sono spenti: serve energia!';

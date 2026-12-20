@@ -95,7 +95,8 @@ export default {
     ];
     const glassGeo = [];
     for (const [p, s] of glass) {
-      props.solid({ pos: p, size: s, visible: false });
+      // Occluder: the ray can't distance-grab the ball through the glass.
+      props.solid({ pos: p, size: s, visible: false, occluder: true });
       glassGeo.push([new THREE.BoxGeometry(...s), M4(...p)]);
     }
     const glassMesh = new THREE.Mesh(mergeGeometries(glassGeo), new THREE.MeshStandardMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.16, roughness: 0.1, metalness: 0.1, depthWrite: false }));
@@ -162,14 +163,22 @@ export default {
     // Display case helpers.
     const inCase = (p) => p.x > CX0 - 0.01 && p.x < CX1 + 0.01 && p.z > CZ0 - 0.01 && p.z < CZ1 + 0.01 && p.y > FLOOR - 0.02 && p.y < ROOF + 0.02;
     let message = '';
-    let caseTime = 0, slowTime = 0, shots = 0;
+    let caseTime = 0, slowTime = 0, shots = 0, strayTime = 0;
     let lastX = 0;
 
     props.every((dt) => {
       const b = ball.body;
       if (props.grab.isHeld(b)) { ball.ported = false; caseTime = slowTime = 0; return; }
       if (!inCase(b.position)) { caseTime = slowTime = 0; return; }
-      if (basket.contains(b)) { caseTime = slowTime = 0; return; }
+      if (basket.contains(b)) {
+        caseTime = slowTime = 0;
+        // In the basket without going through the portals (carried in by hand):
+        // send it back after a moment so the player isn't stuck.
+        if (ball.ported) strayTime = 0;
+        else if ((strayTime += dt) > 2.5) { strayTime = 0; message = 'La palla deve passare dai portali: riprova.'; props.respawn(ball); }
+        return;
+      }
+      strayTime = 0;
       // Missed inside the case: tell short / long and send the ball back.
       caseTime += dt;
       if (b.position.y < FLOOR + R + 0.03) lastX = b.position.x;
