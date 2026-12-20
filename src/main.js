@@ -4,6 +4,7 @@ import { XRInput, DesktopInput } from './engine/input.js';
 import { GrabSystem, PokeSystem } from './engine/grab.js';
 import { Sfx } from './engine/audio.js';
 import { buildWorld } from './game/world.js';
+import { setupEnvironment } from './engine/env.js';
 import { Game } from './game/game.js';
 import { PerfOverlay } from './engine/perf.js';
 
@@ -52,6 +53,7 @@ const scene = new THREE.Scene();
 const background = new THREE.Color(0x151a23);
 scene.background = background;
 scene.fog = new THREE.Fog(0x151a23, 6, 14);
+setupEnvironment(renderer, scene);
 
 // The rig holds the camera and the tracked controllers; moving/rotating the rig is locomotion.
 const rig = new THREE.Group();
