@@ -273,6 +273,7 @@ export class Manipulator {
  */
 export class XRInput {
   constructor(renderer, rig) {
+    this.rigVelocity = new THREE.Vector3(); // world velocity of smooth locomotion (set by main.js)
     this.renderer = renderer;
     this.rig = rig;
     this.head = null; // the rig's camera (for camera-facing pointer)
@@ -409,6 +410,9 @@ export class XRInput {
   trackingLost(slot, dt) {
     const { manip, visuals } = slot;
     slot.lostTime += dt;
+    // No stale locomotion / button edges while the pose is lost.
+    manip.stick.set(0, 0);
+    manip.buttons.aStarted = manip.buttons.bStarted = false;
     visuals.jointMesh.visible = false;
     if (manip.mode === 'controller') visuals.ctrlVisual.visible = false;
     if (manip.grab && manip.tracked && slot.lostTime < TRACKING_GRACE) {
@@ -471,6 +475,8 @@ export class XRInput {
       vel = slot.xrVel.copy(grip.linearVelocity).applyQuaternion(_rigQ);
       // Velocity of the grab point, which is offset from the grip origin: v + ω × r.
       if (ang) vel.add(_v4.crossVectors(ang, _offset));
+      // Runtime velocity is relative to the play space: add smooth-locomotion motion.
+      if (this.rigVelocity) vel.add(this.rigVelocity);
     }
     manip.recordHistory(this.lastTime, manip.position, manip.quaternion, vel, ang);
     return true;
@@ -684,7 +690,7 @@ export class DesktopInput {
 
   update(dt, time) {
     const cam = this.camera;
-    if (!this.enabled) { this.manip.active = false; return; }
+    if (!this.enabled) { this.manip.active = false; this.pointerDown = this.looking = this.clicked = false; return; }
     this.manip.active = true;
     // Movement
     _fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));

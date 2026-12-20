@@ -78,20 +78,23 @@ poke.setManipulators(xrInput.manipulators);
 // Held objects are drawn at their live physics pose (no interpolation lag behind the hand).
 grab.on('grab', (body) => { sfx.grab(); physics.setInterpolated(body, false); });
 grab.on('release', (body) => { sfx.release(); physics.setInterpolated(body, true); });
+grab.on('drop', (body) => physics.setInterpolated(body, true));
 
 const startLevel = Math.min(Number(params.get('level') || 0), game.levels.length - 1);
 if (params.has('level') || TEST_MODE) game.load(Number.isFinite(startLevel) ? startLevel : 0); else game.showMenu();
 
 // ---------- Locomotion (controllers) ----------
 const loco = { snapReady: { left: true, right: true } };
+const _rigPrev = new THREE.Vector3(), _held = new THREE.Vector3(), _heldQ = new THREE.Quaternion(), _turnQ = new THREE.Quaternion();
 const _head = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
 function clampRig() {
   rig.position.x = THREE.MathUtils.clamp(rig.position.x, -4, 4);
   rig.position.z = THREE.MathUtils.clamp(rig.position.z, -4, 4);
 }
 function locomotion(dt) {
+  let moved = false;
   for (const m of xrInput.manipulators) {
-    if (!m.active || m.mode !== 'controller') continue;
+    if (!m.active || m.tracked === false || m.mode !== 'controller') continue;
     const sx = m.stick.x, sy = m.stick.y;
     if (m.side === 'right') {
       // Snap turn around the user's head position.
@@ -104,6 +107,22 @@ function locomotion(dt) {
         rig.position.sub(_head).applyAxisAngle(_up, angle).add(_head);
         rig.rotation.y += angle;
         clampRig();
+        // Carry held objects around with the turn instead of dragging them through things.
+        _turnQ.setFromAxisAngle(_up, angle);
+        for (const hold of grab.holds.values()) {
+          const b = hold.body;
+          _held.set(b.position.x, b.position.y, b.position.z).sub(_head).applyAxisAngle(_up, angle).add(_head);
+          b.position.set(_held.x, _held.y, _held.z);
+          _heldQ.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w).premultiply(_turnQ);
+          b.quaternion.set(_heldQ.x, _heldQ.y, _heldQ.z, _heldQ.w);
+          b.velocity.set(0, 0, 0);
+          b.angularVelocity.set(0, 0, 0);
+          if (hold.pull < 1) {
+            hold.startPos.sub(_head).applyAxisAngle(_up, angle).add(_head);
+            hold.startQuat.premultiply(_turnQ);
+          }
+          physics.snap(b);
+        }
         // Hands jump in world space: don't let the jump count as hand velocity.
         for (const mm of xrInput.manipulators) { mm.history.length = 0; mm.velocity.set(0, 0, 0); mm.angularVelocity.set(0, 0, 0); }
         poke.teleportAll();
@@ -115,13 +134,17 @@ function locomotion(dt) {
         if (fwd.lengthSq() < 1e-6) continue;
         fwd.normalize();
         _right.set(-fwd.z, 0, fwd.x);
+        _rigPrev.copy(rig.position);
         rig.position.addScaledVector(fwd, -sy * 1.4 * dt).addScaledVector(_right, sx * 1.4 * dt);
         clampRig();
+        if (dt > 0) xrInput.rigVelocity.subVectors(rig.position, _rigPrev).divideScalar(dt);
+        moved = true;
       }
     }
     if (m.buttons.aStarted) game.reset();
     if (m.buttons.bStarted) game.next();
   }
+  if (!moved) xrInput.rigVelocity.set(0, 0, 0);
 }
 
 // ---------- XR session buttons ----------
@@ -182,6 +205,7 @@ async function startSession(mode) {
 }
 
 function onSessionEnd() {
+  game.rayui.hideDots();
   currentSession = null;
   // Drop anything still held by XR hands so it doesn't hang in mid-air.
   for (const m of xrInput.manipulators) {
@@ -276,7 +300,8 @@ function frame(timestamp) {
     if (desktop.consumeReset()) game.reset();
   }
 
-  game.update(dt, manips, clickRay);
+  // Overlay showing (not in XR, desktop not active): freeze level timers and hints.
+  game.update(dt, manips, clickRay, !inXR && !desktop.enabled && !TEST_MODE);
   if (clickRay && clickRay.consumed) desktop.manip.grabStarted = false;
   grab.update(manips, dt);
   let t0 = performance.now();

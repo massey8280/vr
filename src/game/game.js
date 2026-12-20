@@ -112,6 +112,10 @@ export class Game {
         const p = Object.assign(fresh, JSON.parse(raw));
         if (!p.best || typeof p.best !== 'object') p.best = {};
         if (!p.stars || typeof p.stars !== 'object') p.stars = {};
+        // The unlock index depends on level order: rebuild it from completed level ids
+        // so saves stay valid when levels are added or reordered.
+        p.unlocked = 0;
+        LEVELS.forEach((d, i) => { if (p.best[d.id] != null) p.unlocked = Math.max(p.unlocked, Math.min(i + 1, LEVELS.length - 1)); });
         return p;
       }
     } catch (e) { /* ignore */ }
@@ -136,7 +140,7 @@ export class Game {
     return {
       best,
       done,
-      locked: i > this.progress.unlocked,
+      locked: !done && i > this.progress.unlocked,
       stars: done ? Math.max(this.progress.stars[def.id] || 0, this.rating(def, best)) : 0,
     };
   }
@@ -330,7 +334,7 @@ export class Game {
   // ---------- Frame update ----------
 
   /** Called every frame (before GrabSystem.update). */
-  update(dt, manips, clickRay) {
+  update(dt, manips, clickRay, paused = false) {
     this.time += dt;
     // Pointing UI first: it may consume trigger/pinch presses and the desktop click.
     this.rayui.update(manips, clickRay);
@@ -350,7 +354,9 @@ export class Game {
 
     if (this.mode === 'sandbox') this.sandbox.update(dt);
     if (inLevel && this.def) {
-      if (!this.completed) {
+      if (paused) {
+        if (this.completed) this.completedAt += dt; // freeze the auto-advance countdown
+      } else if (!this.completed) {
         this.elapsed += dt;
         const res = (this.levelLogic.check && this.levelLogic.check()) || { done: false, status: '' };
         this.lastCheck = res;
@@ -377,13 +383,14 @@ export class Game {
     this.completed = true;
     this.autoAdvanced = false;
     this.completedAt = this.time;
-    this.completedTime = this.elapsed;
+    const t = Math.round(this.elapsed * 10) / 10;
+    this.completedTime = t;
     const def = this.def, id = def.id;
     const prevBest = this.progress.best[id];
     this.prevBest = prevBest;
-    this.newRecord = prevBest == null || this.elapsed < prevBest;
-    if (this.newRecord) this.progress.best[id] = Math.round(this.elapsed * 10) / 10;
-    this.completedStars = this.rating(def, this.elapsed);
+    this.newRecord = prevBest == null || t < prevBest;
+    if (this.newRecord) this.progress.best[id] = t;
+    this.completedStars = this.rating(def, t);
     this.progress.stars[id] = Math.max(this.progress.stars[id] || 0, this.completedStars);
     this.progress.unlocked = Math.max(this.progress.unlocked, Math.min(this.index + 1, this.levels.length - 1));
     this.saveProgress();
@@ -426,6 +433,7 @@ export class Game {
     for (let mi = 0; mi < manips.length; mi++) {
       const m = manips[mi];
       if (!m.grabStarted || m.mode === 'mouse' || !m.active || m.tracked === false || m.held || !m.rayValid) continue;
+      if (m.mode === 'hand' && m.allowDistant === false) continue; // fist grab isn't a pointing press
       const hit = this.raycastCaps(this.ui.buttons, m.rayOrigin, m.rayDirection, 3);
       if (!hit) continue;
       const cand = this.grab.findCandidate(m);

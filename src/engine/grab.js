@@ -41,7 +41,7 @@ export class GrabSystem {
     this.scene = scene;
     this.grabbables = new Set(); // bodies
     this.holds = new Map(); // body -> hold
-    this.listeners = { grab: [], release: [] };
+    this.listeners = { grab: [], release: [], drop: [] };
     this.raycaster = new THREE.Raycaster();
     this.time = 0;
     this.enabled = true;
@@ -73,7 +73,11 @@ export class GrabSystem {
   remove(body) {
     this.grabbables.delete(body);
     const hold = this.holds.get(body);
-    if (hold) this.dropHold(hold);
+    if (hold) {
+      const manip = hold.manip;
+      this.dropHold(hold);
+      this.emit('drop', body, manip); // removed while held (not a throw)
+    }
     this._wasLit.delete(body);
   }
 
@@ -138,6 +142,7 @@ export class GrabSystem {
     while (obj && !obj.userData.body) obj = obj.parent;
     if (!obj) return null;
     const body = obj.userData.body;
+    if (hit.distance > (manip.uiHitDistance ?? Infinity)) return null; // behind a UI board
     if (this.occluded(manip, hit.distance)) return null;
     return this.candidate(body, true, hit.distance, hit.point);
   }
@@ -237,12 +242,18 @@ export class GrabSystem {
           if (!mat.emissive || mats.some(e => e.mat === mat)) continue;
           let base = mat.emissiveIntensity;
           if (mat.emissive.getHex() === 0x000000) { mat.emissive.copy(mat.color || mat.emissive); base = 0; }
-          mats.push({ mat, base });
+          mats.push({ mat, extra: 0, black: base === 0 && mat.emissiveIntensity !== 0 });
+          if (base === 0) mat.emissiveIntensity = 0;
         }
       });
       body.userData._glowMats = mats;
     }
-    for (let i = 0; i < mats.length; i++) mats[i].mat.emissiveIntensity = mats[i].base + amount;
+    // Apply as a delta so levels can keep animating emissiveIntensity themselves.
+    for (let i = 0; i < mats.length; i++) {
+      const e = mats[i];
+      e.mat.emissiveIntensity = Math.max(0, e.mat.emissiveIntensity + amount - e.extra);
+      e.extra = amount;
+    }
   }
 
   grab(manip, cand) {
@@ -488,7 +499,9 @@ export class PokeSystem {
 
   drive(h) {
     for (const [m, body] of this.bodies) {
-      const on = m.active && m.tracked !== false && m.pokeEnabled && !m.held && m.mode !== 'mouse';
+      // Off while reaching for a grabbable (the tip would shove it away before the grab closes).
+      const reaching = (m.hovered && !m.hoverDistant) || (m.mode === 'hand' && (m.grab || (m.pinch || 0) > 0.5));
+      const on = m.active && m.tracked !== false && m.pokeEnabled && !m.held && m.mode !== 'mouse' && !reaching;
       if (!on) {
         body.collisionResponse = false;
         body.velocity.set(0, 0, 0);

@@ -143,6 +143,9 @@ export class RayUI {
     return best;
   }
 
+  /** Hide every pointer dot (e.g. when the XR session ends). */
+  hideDots() { for (const d of this.dots.values()) d.visible = false; }
+
   update(manips, clickRay) {
     for (let i = 0; i < this.boards.length; i++) this.boards[i].hoverSeen = false;
 
@@ -156,9 +159,11 @@ export class RayUI {
       // Fingertip / controller-tip poke: select when the tip crosses the board plane.
       if (xr && !m.held) this.pokeBoards(m);
 
+      m.uiHitDistance = Infinity;
       if (m.held || !m.rayValid) continue;
       const hit = this.cast(m.rayOrigin, m.rayDirection);
       if (!hit) continue;
+      m.uiHitDistance = hit.distance; // boards block distance grabs behind them (see GrabSystem)
       const region = hit.board.regionAtUV(hit.u, hit.v);
       if (region && region.enabled !== false) { hit.board.setHover(region); hit.board.hoverSeen = true; }
       if (dot) {
@@ -167,7 +172,8 @@ export class RayUI {
         dot.translateZ(0.004);
         dot.visible = true;
       }
-      if (xr && m.grabStarted) {
+      // A closed-fist (palm) grab is not a pointing gesture: never a UI click.
+      if (xr && m.grabStarted && (m.mode === 'controller' || m.allowDistant !== false)) {
         // Something grabbable in front of the board wins the press.
         const cand = this.grab.findCandidate(m);
         if (cand && (!cand.distant || cand.distance < hit.distance)) continue;

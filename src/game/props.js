@@ -99,7 +99,9 @@ export class Props {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
-        for (const m of mats) { if (m.map) m.map.dispose(); m.dispose(); }
+        // Textures are freed, but materials are not disposed: three keeps their compiled
+        // shader programs, so reloading a level doesn't stall on recompiles.
+        for (const m of mats) { if (m.map) m.map.dispose(); }
       }
     });
     this.scene.remove(this.group);
@@ -381,7 +383,7 @@ export class Props {
     const capMat = new THREE.MeshStandardMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 0.25, roughness: 0.35 });
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.025, 28), capMat);
     cap.position.y = 0.032;
-    base.castShadow = cap.castShadow = true;
+    base.castShadow = true; // the cap moves when pressed: no shadow (shadows update on demand)
     group.add(base, cap);
     if (label) {
       const l = makeLabel(label, { width: labelWidth, height: 0.035, bg: 'rgba(14,18,28,0.85)' });

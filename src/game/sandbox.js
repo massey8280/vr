@@ -85,6 +85,18 @@ export class Sandbox {
   /** Static extras that come with the sandbox (rebuilt after "Svuota"). */
   buildStatic() {
     const props = this.game.props;
+    // Piles of spawned objects micro-rock forever in cannon: put quiet, resting
+    // bodies to sleep so physics and the on-demand shadow map can settle.
+    props.preStep(() => {
+      for (const e of props.dynamics) {
+        const b = e.body;
+        if (b.sleepState === 2 || props.grab.isHeld(b)) { e.quiet = 0; continue; }
+        if (b.velocity.lengthSquared() < 0.0025 && b.angularVelocity.lengthSquared() < 1) {
+          e.quiet = (e.quiet || 0) + 1;
+          if (e.quiet > 27) { b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0); b.sleep(); e.quiet = 0; } // ~0.3 s
+        } else e.quiet = 0;
+      }
+    });
     const z = TABLE.center.z, d = TABLE.depth;
     // A second bench to the left doubles the work surface.
     props.solid({ pos: [-1.27, (TABLE.top - 0.04) / 2, z], size: [0.96, TABLE.top - 0.04, d - 0.04], color: 0x2a303c, occluder: true });

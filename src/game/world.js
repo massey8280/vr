@@ -78,6 +78,11 @@ export function buildWorld(scene, physics) {
   const floorBody = new CANNON.Body({ mass: 0, shape: new CANNON.Plane(), material: physics.material, collisionFilterGroup: GROUP.STATIC, collisionFilterMask: GROUP.DYNAMIC });
   floorBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
   physics.add(floorBody);
+  // Ceiling (zero-g sandbox objects would otherwise drift away forever).
+  const ceilBody = new CANNON.Body({ mass: 0, shape: new CANNON.Plane(), material: physics.material, collisionFilterGroup: GROUP.STATIC, collisionFilterMask: GROUP.DYNAMIC });
+  ceilBody.quaternion.setFromEuler(Math.PI / 2, 0, 0);
+  ceilBody.position.set(0, ROOM.height, 0);
+  physics.add(ceilBody);
 
   // ---------- Walls (one merged mesh) + physics so thrown things come back ----------
   const wallDefs = [

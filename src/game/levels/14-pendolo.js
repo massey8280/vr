@@ -49,7 +49,16 @@ export default {
     const all = [...fixed, ...spares];
     // Hand-placed tiles aren't part of the mechanism's wake-up list: just keep
     // every tile awake (a sleeping tile would act as a wall for a tipping one).
-    for (const e of all) e.body.allowSleep = false;
+    // Let the row sleep when idle (otherwise contact jitter makes tiles creep and keeps
+    // shadows redrawing), but wake every tile together as soon as anything moves.
+    props.every(() => {
+      let active = false;
+      for (const e of all) {
+        const b = e.body;
+        if (props.grab.isHeld(b) || (b.sleepState !== 2 && (b.velocity.lengthSquared() > 0.0025 || b.angularVelocity.lengthSquared() > 0.01))) { active = true; break; }
+      }
+      if (active) for (const e of all) e.body.wakeUp();
+    });
 
     // ---------- Pendulum ----------
     const pend = pendulum(props, { anchor: [AX, AY, Z], length: L, endMass: 0.6, endRadius: 0.045, color: COLORS.purple });

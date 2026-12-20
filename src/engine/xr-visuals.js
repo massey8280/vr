@@ -151,6 +151,7 @@ export class InputModels {
     const mat = new THREE.MeshStandardMaterial({ color: HAND_COLOR, roughness: 0.62, metalness: 0.0, emissive: 0x000000 });
     mesh.material = mat;
     mesh.receiveShadow = false;
+    mesh.castShadow = false; // shadows are redrawn on demand; a moving hand would leave a stale shadow
     this.handMaterial = mat;
     this.handReady = true;
   }
