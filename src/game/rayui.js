@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { GeoBuilder } from '../engine/geo-builder.js';
+import { PAL, UI, font, ToyMaterial, roundedBox, domeCap } from '../engine/toy.js';
+import { roundRect, wrapLines, fillRich, measureRich, shade, inkOn } from '../engine/ui.js';
+
+export { roundRect, wrapLines, fillRich, measureRich };
 
 // Shared scratch objects: the UI runs every frame, so no allocations in update().
 const _local = new THREE.Vector3();
@@ -15,13 +20,80 @@ const STABLE_FRAMES = 8; // a pinch moves the ray: a press still counts for the 
 const BUTTON_FAR = 3; // metres
 
 /**
+ * Rounded-rectangle hover marker drawn analytically (thick glowing outline +
+ * faint fill), so it hugs cards of any size with crisp round corners. Only
+ * visible while something is hovered.
+ */
+function makeHoverMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      uSize: { value: new THREE.Vector2(1, 1) },
+      uRadius: { value: 0.02 },
+      uColor: { value: new THREE.Color(0xffc928) },
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }`,
+    fragmentShader: /* glsl */`
+      uniform vec2 uSize; uniform float uRadius; uniform vec3 uColor;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = ( vUv - 0.5 ) * uSize;
+        vec2 q = abs( p ) - uSize * 0.5 + uRadius;
+        float d = length( max( q, 0.0 ) ) + min( max( q.x, q.y ), 0.0 ) - uRadius;
+        float aa = max( fwidth( d ), 0.0002 );
+        float inside = 1.0 - smoothstep( -aa, 0.0, d );
+        float ring = smoothstep( -0.0075 - aa, -0.0075, d ) * inside;
+        float a = ring * 0.95 + inside * 0.2;
+        gl_FragColor = vec4( mix( uColor, vec3( 1.0 ), ring * 0.25 ), a );
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/**
+ * Chunky frame behind a board: a rounded slab in the equipment colour with
+ * yellow bolts, optionally standing on wooden legs (local y down to `floorY`).
+ * One merged, vertex-coloured mesh = one draw call.
+ */
+function makeFrame({ width, height, margin, color, legs, bolts }) {
+  const gb = new GeoBuilder();
+  const D = 0.04;
+  const W = width + margin * 2, H = height + margin * 2;
+  gb.add(roundedBox(W, H, D, 0.03, 3), color, [0, 0, -D / 2 - 0.0015]);
+  if (bolts) {
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const g = domeCap(0.011, 0.006, 12, 3);
+      g.rotateX(Math.PI / 2);
+      gb.add(g, PAL.bolt, [sx * (W / 2 - margin * 0.52), sy * (H / 2 - margin * 0.52), -0.0015]);
+    }
+  }
+  if (legs) {
+    for (const leg of legs) {
+      const top = -H / 2 + 0.06, len = top - leg.floor;
+      gb.add(roundedBox(0.07, len, 0.05, 0.02, 2), PAL.wood, [leg.x, top - len / 2, -D - 0.022]);
+      gb.add(roundedBox(0.16, 0.05, 0.32, 0.022, 2), PAL.woodMid, [leg.x, leg.floor + 0.025, -D + 0.02]);
+    }
+  }
+  const mesh = gb.build(new ToyMaterial({ vertexColors: true, shadow: false, gloss: 0.25, rim: 0.4 }), 'board-frame');
+  mesh.matrixAutoUpdate = true;
+  return mesh;
+}
+
+/**
  * A flat board drawn on a canvas, with rectangular hit regions that can be
  * selected by pointing (controller / hand ray + trigger / pinch), by poking it
- * with a fingertip, or by a desktop mouse click. One mesh (one draw call) plus
- * a hover highlight quad that is only visible while something is hovered.
+ * with a fingertip, or by a desktop mouse click.
+ *
+ * Draw calls: the canvas plane (opaque, alpha-tested round corners: no
+ * blending), the frame (optional) and a hover marker that is only visible
+ * while something is hovered.
  */
 export class RayBoard {
-  constructor({ width, height, ppm = 1000, name = 'board', mipmaps = true }) {
+  constructor({ width, height, ppm = 1000, name = 'board', mipmaps = true, frame = PAL.frame, margin = 0.022, legs = null, bolts = true }) {
     this.width = width;
     this.height = height;
     this.canvas = document.createElement('canvas');
@@ -29,6 +101,7 @@ export class RayBoard {
     this.canvas.height = Math.round(height * ppm);
     this.W = this.canvas.width;
     this.H = this.canvas.height;
+    this.ppm = ppm;
     this.ctx = this.canvas.getContext('2d');
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -37,22 +110,23 @@ export class RayBoard {
     // redrawn rarely so the regeneration cost doesn't matter.
     this.texture.generateMipmaps = mipmaps;
     this.texture.minFilter = mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
-    const mat = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, toneMapped: false });
+    const mat = new THREE.MeshBasicMaterial({ map: this.texture, alphaTest: 0.5, toneMapped: false });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
     this.mesh.name = name;
-    this.mesh.renderOrder = 10;
     this.mesh.userData.board = this;
 
-    this.highlight = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ color: 0xffd28a, transparent: true, opacity: 0.22, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending }),
-    );
-    this.highlight.position.z = 0.002;
+    if (frame !== null) {
+      this.frame = makeFrame({ width, height, margin, color: frame, legs, bolts });
+      this.mesh.add(this.frame);
+    }
+
+    this.highlight = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), makeHoverMaterial());
+    this.highlight.position.z = 0.003;
     this.highlight.visible = false;
     this.highlight.renderOrder = 11;
     this.mesh.add(this.highlight);
 
-    this.regions = []; // { id, x, y, w, h, enabled, data }
+    this.regions = []; // { id, x, y, w, h, enabled, data, r }
     this.hovered = null;
     this.hoverSeen = false;
     this.onSelect = null; // (region, manip|null) => void
@@ -65,6 +139,15 @@ export class RayBoard {
 
   get visible() { return this.mesh.visible; }
   set visible(v) { this.mesh.visible = v; if (!v) this.setHover(null); }
+
+  /** Paper background with round corners (transparent outside: alpha-tested away). */
+  paper(color = UI.paper, radius = 30) {
+    const { ctx, W, H } = this;
+    ctx.clearRect(0, 0, W, H);
+    roundRect(ctx, 0, 0, W, H, radius);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
 
   /** Region list in canvas pixels (origin top-left). */
   setRegions(list) {
@@ -91,10 +174,15 @@ export class RayBoard {
     this.hovered = region;
     if (!region) { this.highlight.visible = false; return; }
     const sx = this.width / this.W, sy = this.height / this.H;
-    this.highlight.scale.set(region.w * sx, region.h * sy, 1);
+    const grow = 0.008; // the marker sits just outside the card
+    const w = region.w * sx + grow, h = region.h * sy + grow;
+    this.highlight.scale.set(w, h, 1);
     this.highlight.position.x = (region.x + region.w / 2) * sx - this.width / 2;
     this.highlight.position.y = this.height / 2 - (region.y + region.h / 2) * sy;
-    this.highlight.material.color.setHex(region.hoverColor ?? 0xffd28a);
+    const u = this.highlight.material.uniforms;
+    u.uSize.value.set(w, h);
+    u.uRadius.value = Math.min((region.r ?? 22) * sx + grow / 2, w / 2, h / 2);
+    u.uColor.value.setHex(region.hoverColor ?? 0xff8c26);
     this.highlight.visible = true;
   }
 
@@ -123,8 +211,12 @@ export class RayUI {
     this.grab = grab;
     this.boards = [];
     this.dots = new Map(); // manip -> dot mesh
-    this.dotGeo = new THREE.CircleGeometry(0.008, 16);
-    this.dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, toneMapped: false, fog: false });
+    // Pointer dot: white with a navy ring, readable on paper and on colours alike.
+    const dot = new GeoBuilder();
+    dot.add(new THREE.CircleGeometry(0.0085, 20), PAL.ink);
+    dot.add(new THREE.CircleGeometry(0.0055, 20), 0xffffff, [0, 0, 0.0002]);
+    this.dotGeo = dot.buildGeometry();
+    this.dotMat = new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, toneMapped: false });
     this.scene = scene;
     /** Objects with a `.buttons` array (see Props.button) that the ray can press. */
     this.buttonSources = [];
@@ -329,94 +421,96 @@ function isShown(obj) {
 
 // ---------- Canvas drawing helpers shared by the boards ----------
 
-export function roundRect(ctx, x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-/** Five-point star path. */
-export function star(ctx, cx, cy, r, filled, color = '#ffd84a') {
+/** Five-point star with soft round points. */
+export function star(ctx, cx, cy, r, filled, color = UI.yellow) {
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
     const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const rr = i % 2 ? r * 0.45 : r;
+    const rr = i % 2 ? r * 0.5 : r;
     const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
     if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
   }
   ctx.closePath();
-  if (filled) { ctx.fillStyle = color; ctx.fill(); }
-  ctx.lineWidth = Math.max(2, r * 0.12);
-  ctx.strokeStyle = filled ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.35)';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(3, r * 0.34);
+  ctx.strokeStyle = filled ? '#f29a0b' : '#e3dccb';
   ctx.stroke();
+  ctx.fillStyle = filled ? color : '#f1ebdc';
+  ctx.fill();
+  if (filled) {
+    ctx.lineWidth = Math.max(2, r * 0.14);
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
 }
 
-export function checkMark(ctx, cx, cy, r, color = '#7fe3a8') {
+export function checkMark(ctx, cx, cy, r, color = UI.green) {
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
   ctx.beginPath();
-  ctx.moveTo(cx - r * 0.5, cy + r * 0.02);
-  ctx.lineTo(cx - r * 0.12, cy + r * 0.4);
-  ctx.lineTo(cx + r * 0.55, cy - r * 0.38);
-  ctx.lineWidth = r * 0.24;
+  ctx.moveTo(cx - r * 0.45, cy + r * 0.04);
+  ctx.lineTo(cx - r * 0.12, cy + r * 0.38);
+  ctx.lineTo(cx + r * 0.5, cy - r * 0.32);
+  ctx.lineWidth = r * 0.3;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = '#0e1a14';
+  ctx.strokeStyle = '#ffffff';
   ctx.stroke();
 }
 
-export function padlock(ctx, cx, cy, s, color = '#8e97a8') {
-  ctx.lineWidth = s * 0.16;
+export function padlock(ctx, cx, cy, s, color = UI.lockedInk) {
+  ctx.lineWidth = s * 0.17;
+  ctx.lineCap = 'round';
   ctx.strokeStyle = color;
   ctx.beginPath();
-  ctx.arc(cx, cy - s * 0.15, s * 0.32, Math.PI, 0);
-  ctx.lineTo(cx + s * 0.32, cy + s * 0.05);
-  ctx.moveTo(cx - s * 0.32, cy - s * 0.15);
-  ctx.lineTo(cx - s * 0.32, cy + s * 0.05);
+  ctx.arc(cx, cy - s * 0.12, s * 0.28, Math.PI, 0);
+  ctx.lineTo(cx + s * 0.28, cy + s * 0.08);
+  ctx.moveTo(cx - s * 0.28, cy - s * 0.12);
+  ctx.lineTo(cx - s * 0.28, cy + s * 0.08);
   ctx.stroke();
-  roundRect(ctx, cx - s * 0.5, cy, s, s * 0.7, s * 0.1);
+  roundRect(ctx, cx - s * 0.46, cy + s * 0.02, s * 0.92, s * 0.66, s * 0.16);
   ctx.fillStyle = color;
   ctx.fill();
 }
 
-/** Word-wrap into lines (no drawing). */
-export function wrapLines(ctx, text, maxWidth) {
-  const out = [];
-  for (const para of String(text).split('\n')) {
-    let line = '';
-    for (const word of para.split(' ')) {
-      const test = line ? line + ' ' + word : word;
-      if (ctx.measureText(test).width > maxWidth && line) { out.push(line); line = word; } else line = test;
-    }
-    out.push(line);
+/**
+ * Card with a darker "lip" underneath (reads as a pressable, moulded tile).
+ * Leaves the path of the face as the current path.
+ */
+export function card(ctx, x, y, w, h, r, fill, lip = 8, lipColor = null) {
+  if (lip > 0) {
+    roundRect(ctx, x, y + lip, w, h, r);
+    ctx.fillStyle = lipColor || shade(fill, 0.78);
+    ctx.fill();
   }
-  return out;
+  roundRect(ctx, x, y, w, h, r);
+  ctx.fillStyle = fill;
+  ctx.fill();
 }
 
-/** Rounded "chip" button drawn on a board; returns a region. */
-export function drawChip(ctx, { id, x, y, w, h, label, color = '#2b3446', text = '#ffffff', enabled = true, font = 40, data = null, hoverColor }) {
-  roundRect(ctx, x, y, w, h, h * 0.28);
-  ctx.fillStyle = enabled ? color : '#262b35';
+/** Solid pill (fully rounded ends). */
+export function pill(ctx, x, y, w, h, color) {
+  roundRect(ctx, x, y, w, h, h / 2);
+  ctx.fillStyle = color;
   ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = enabled ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.08)';
-  ctx.stroke();
-  ctx.fillStyle = enabled ? text : '#5d6576';
-  let size = font;
-  ctx.font = `700 ${size}px system-ui, sans-serif`;
-  while (ctx.measureText(label).width > w - 20 && size > 14) { size -= 2; ctx.font = `700 ${size}px system-ui, sans-serif`; }
+}
+
+/** Chunky rounded button drawn on a board; returns a region. */
+export function drawChip(ctx, { id, x, y, w, h, label, color = UI.blue, text = null, enabled = true, font: size = 40, data = null, hoverColor }) {
+  const lip = Math.round(h * 0.1);
+  const face = enabled ? color : '#ece6d8';
+  card(ctx, x, y, w, h - lip, (h - lip) * 0.42, face, lip, enabled ? shade(color, 0.72) : '#ddd5c2');
+  ctx.fillStyle = enabled ? (text || inkOn(color)) : '#b9b19e';
+  let fs = size;
+  ctx.font = font(600, fs);
+  while (measureRich(ctx, label, fs) > w - 28 && fs > 14) { fs -= 2; ctx.font = font(600, fs); }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, x + w / 2, y + h / 2 + size * 0.04);
+  fillRich(ctx, label, x + w / 2, y + (h - lip) / 2 + fs * 0.05, fs);
   ctx.textAlign = 'left';
-  return { id, x, y, w, h, enabled, data, hoverColor };
+  return { id, x, y, w, h, enabled, data, hoverColor, r: (h - lip) * 0.42 };
 }
 
 export function formatTime(s) {

@@ -5,25 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Laboratorio Gravità — puzzle fisici in VR</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #10131a; color: #e8ecf4; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+    /* Same typeface and palette as the in-game boards (see src/engine/toy.js, STYLE.md). */
+    @font-face { font-family: "Fredoka"; src: url("./assets/fonts/fredoka-latin-wght-normal.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
+    html, body { margin: 0; height: 100%; background: #c8eeff; color: #2c3154; font-family: "Fredoka", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
     canvas { display: block; }
-    #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 30%, #1d2535 0%, #0b0d12 75%); z-index: 10; }
+    #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 20%, #e9f8ff 0%, #9bd8ff 70%, #6cc0ff 100%); z-index: 10; }
     #overlay.hidden { display: none; }
-    .card { max-width: 560px; padding: 32px 36px; border-radius: 20px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
-    h1 { margin: 0 0 6px; font-size: 34px; letter-spacing: 0.5px; }
-    h1 span { color: #ffb347; }
-    p { line-height: 1.5; color: #b9c2d3; margin: 10px 0; }
-    .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin: 22px 0 14px; }
-    button { font: inherit; font-size: 17px; font-weight: 600; padding: 12px 20px; border-radius: 12px; border: none; cursor: pointer; }
-    button.primary { background: #ffb347; color: #1a1205; }
-    button.secondary { background: #2b3446; color: #e8ecf4; }
-    button:disabled { opacity: 0.4; cursor: not-allowed; }
-    #status { font-size: 14px; color: #8892a6; min-height: 20px; }
-    details { margin-top: 12px; color: #b9c2d3; font-size: 14px; }
-    details li { margin: 4px 0; }
-    #hud { position: fixed; left: 12px; bottom: 12px; font-size: 13px; color: #8892a6; background: rgba(0,0,0,0.35); padding: 8px 12px; border-radius: 10px; pointer-events: none; }
+    .card { max-width: 580px; margin: 16px; padding: 30px 36px 26px; border-radius: 34px; background: #fff9ea; border: 6px solid #3b82d6; box-shadow: 0 10px 0 #2c62b0, 0 26px 50px rgba(44, 98, 176, 0.35); }
+    h1 { margin: 0 0 6px; font-size: 42px; font-weight: 700; letter-spacing: 0.3px; line-height: 1.1; }
+    h1 span { color: #ff8c26; -webkit-text-stroke: 7px #2c3154; paint-order: stroke fill; }
+    p { line-height: 1.45; font-size: 18px; color: #6a7096; margin: 12px 0; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 14px; margin: 24px 0 18px; }
+    button { font: inherit; font-size: 20px; font-weight: 600; padding: 13px 24px; border-radius: 999px; border: none; cursor: pointer; transition: transform 0.06s, box-shadow 0.06s; }
+    button.primary { background: #ff8c26; color: #2c3154; box-shadow: 0 6px 0 #c2660f; }
+    button.secondary { background: #2f8dff; color: #ffffff; box-shadow: 0 6px 0 #1f63b8; }
+    button:not(:disabled):active { transform: translateY(4px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25); }
+    button:disabled { background: #ece6d8; color: #b9b19e; box-shadow: 0 6px 0 #ddd5c2; cursor: not-allowed; }
+    #status { font-size: 16px; color: #6a7096; min-height: 22px; }
+    details { margin-top: 12px; color: #6a7096; font-size: 16px; }
+    details summary { cursor: pointer; font-weight: 600; color: #2c3154; }
+    details li { margin: 5px 0; }
+    #hud { position: fixed; left: 12px; bottom: 12px; font-size: 15px; font-weight: 500; color: #2c3154; background: rgba(255, 249, 234, 0.92); padding: 8px 14px; border-radius: 999px; pointer-events: none; }
     #hud.hidden { display: none; }
-    #crosshair { position: fixed; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.7); pointer-events: none; }
+    #crosshair { position: fixed; left: 50%; top: 50%; width: 8px; height: 8px; margin: -6px 0 0 -6px; border-radius: 50%; background: #ffffff; border: 2px solid #2c3154; pointer-events: none; }
     #crosshair.hidden { display: none; }
   </style>
   <script type="importmap">

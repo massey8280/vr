@@ -7,6 +7,7 @@
 // throwing (or walking over and dropping) the ball into the basket doesn't work.
 import * as THREE from 'three';
 import { springPad, mergeGeometries } from '../mechanisms.js';
+import { toyMat } from '../../engine/toy.js';
 
 const SPEED = 4.9;       // vertical launch speed (m/s)
 const BACK = 1.0;        // backward launch speed (m/s, toward -z)
@@ -76,7 +77,7 @@ export default {
       const z = STRIP_Z + SD / 2 - (SD * i) / 6;
       deco.push([new THREE.BoxGeometry(i % 3 ? 0.025 : 0.04, 0.004, 0.008), new THREE.Matrix4().makeTranslation(SW / 2 + 0.035, T + 0.002, z)]);
     }
-    const decoMesh = new THREE.Mesh(mergeGeometries(deco), new THREE.MeshStandardMaterial({ color: COLORS.white, emissive: new THREE.Color(COLORS.white), emissiveIntensity: 0.35 }));
+    const decoMesh = new THREE.Mesh(mergeGeometries(deco), toyMat({ color: COLORS.white, emissive: new THREE.Color(COLORS.white), emissiveIntensity: 0.35 }));
     props.decor(decoMesh);
 
     // ---------- Basket on a tall stand behind the bench ----------

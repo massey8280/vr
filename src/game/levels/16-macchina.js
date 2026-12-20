@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { CANNON, GROUP } from '../../engine/physics.js';
 import { springPad, conveyor, portalPair, lever, gate, mergeGeometries } from '../mechanisms.js';
+import { toyMat } from '../../engine/toy.js';
 
 const M4 = (x, y, z, rx = 0, ry = 0, rz = 0) =>
   new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1));
@@ -55,7 +56,7 @@ export default {
         const [lx, ly] = along(s, -0.03);
         for (const sz of [-1, 1]) legs.push([new THREE.BoxGeometry(0.02, ly - T, 0.02), M4(lx, (ly + T) / 2, Z + sz * 0.06)]);
       }
-      props.decor(new THREE.Mesh(mergeGeometries(legs), new THREE.MeshStandardMaterial({ color: COLORS.metal, metalness: 0.5, roughness: 0.4 })));
+      props.decor(new THREE.Mesh(mergeGeometries(legs), toyMat({ color: COLORS.metal, metalness: 0.5, roughness: 0.4 })));
       const [ex, ey] = along(0.015, 0.04);
       block(frameParts, [ex, ey, Z], crot, [0.03, 0.12, 0.15]);
     }
@@ -78,7 +79,7 @@ export default {
     const CVH = 0.05;
     block(frameParts, [(CV_X0 + CV_X1) / 2 - 0.02, (T + CV_TOP - CVH) / 2, Z], null, [CV_X1 - CV_X0 - 0.08, CV_TOP - CVH - T, 0.1]);
     for (const [parts, color] of [[frameParts, frameCol], [trackParts, 0x6b7487]]) {
-      const m = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.2 }));
+      const m = new THREE.Mesh(mergeGeometries(parts), toyMat({ color, roughness: 0.6, metalness: 0.2 }));
       m.castShadow = m.receiveShadow = true;
       props.decor(m);
     }
@@ -109,7 +110,7 @@ export default {
           [new THREE.BoxGeometry(0.03, h, 0.03), M4(pos[0] + 0.18, pos[1] - h / 2 + 0.015, pos[2])],
           [new THREE.BoxGeometry(0.06, 0.03, 0.03), M4(pos[0] + 0.165, pos[1], pos[2])],
         ]);
-        props.decor(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 0.25, roughness: 0.5 })));
+        props.decor(new THREE.Mesh(g, toyMat({ color, emissive: new THREE.Color(color), emissiveIntensity: 0.25, roughness: 0.5 })));
       };
       mk(A_POS, COLORS.orange, A_POS[1] - T);
       mk(B_POS, COLORS.blue, B_POS[1] - T);
@@ -147,7 +148,7 @@ export default {
         [new THREE.BoxGeometry(TR.len, TR.wallH, TR.wallT), M4(0, TR.wallH / 2, -(TR.inner / 2 + TR.wallT / 2))],
         [new THREE.BoxGeometry(TR.len, TR.wallH, TR.wallT), M4(0, TR.wallH / 2, TR.inner / 2 + TR.wallT / 2)],
       ]);
-      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: COLORS.wood, roughness: 0.6 }));
+      const mesh = new THREE.Mesh(geo, toyMat({ color: COLORS.wood, roughness: 0.6 }));
       return props.makeDynamic(body, mesh, { kind: 'plank' });
     })();
     const weight = props.weight({ pos: [0.64, T + 0.06, -0.58], mass: 2 });
@@ -159,7 +160,7 @@ export default {
       [new THREE.BoxGeometry(1.0, 0.16, 0.03), M4(-0.0, SIGN_Y, SIGN_Z - 0.02)],
       [new THREE.BoxGeometry(0.03, SIGN_Y - T, 0.03), M4(-0.47, (SIGN_Y + T) / 2, SIGN_Z - 0.02)],
       [new THREE.BoxGeometry(0.03, SIGN_Y - T, 0.03), M4(0.47, (SIGN_Y + T) / 2, SIGN_Z - 0.02)],
-    ]), new THREE.MeshStandardMaterial({ color: 0x1d222c, roughness: 0.6 })));
+    ]), toyMat({ color: 0x1d222c, roughness: 0.6 })));
     const lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), STAGES.length);
     const lampOff = new THREE.Color(0x3a3f4a), lampOn = new THREE.Color(COLORS.green), tmpC = new THREE.Color();
     STAGES.forEach((name, i) => {

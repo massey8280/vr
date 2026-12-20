@@ -6,6 +6,7 @@
 // the ramp (or throw it into A at the right speed).
 import * as THREE from 'three';
 import { portalPair, gravityZone, mergeGeometries } from '../mechanisms.js';
+import { toyMat } from '../../engine/toy.js';
 
 const M4 = (x, y, z, rx = 0, ry = 0, rz = 0) =>
   new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1));
@@ -51,7 +52,7 @@ export default {
       // End cap at the top so the ball can rest there.
       const [ez, ey] = at(-0.015, 0.03);
       railBox([RX, ey, ez], [0.17, 0.08, 0.03]);
-      const railMesh = new THREE.Mesh(mergeGeometries(rails), new THREE.MeshStandardMaterial({ color: 0x46526b, roughness: 0.6, metalness: 0.2 }));
+      const railMesh = new THREE.Mesh(mergeGeometries(rails), toyMat({ color: 0x46526b, roughness: 0.6, metalness: 0.2 }));
       railMesh.castShadow = railMesh.receiveShadow = true;
       props.decor(railMesh);
       // Legs (visual only, merged).
@@ -61,7 +62,7 @@ export default {
         const hgt = ly - T;
         if (hgt > 0.01) for (const sx of [-1, 1]) legs.push([new THREE.BoxGeometry(0.02, hgt, 0.02), M4(RX + sx * 0.05, T + hgt / 2, lz)]);
       }
-      props.decor(new THREE.Mesh(mergeGeometries(legs), new THREE.MeshStandardMaterial({ color: COLORS.metal, metalness: 0.5, roughness: 0.4 })));
+      props.decor(new THREE.Mesh(mergeGeometries(legs), toyMat({ color: COLORS.metal, metalness: 0.5, roughness: 0.4 })));
     }
     // Marks 1..5 beside the ramp (numbers on the left rail side, ticks on the floor).
     const MARKS = [0.31, 0.25, 0.19, 0.13, 0.07]; // distance from the top, mark 1 = lowest
@@ -99,7 +100,7 @@ export default {
       props.solid({ pos: p, size: s, visible: false, occluder: true });
       glassGeo.push([new THREE.BoxGeometry(...s), M4(...p)]);
     }
-    const glassMesh = new THREE.Mesh(mergeGeometries(glassGeo), new THREE.MeshStandardMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.16, roughness: 0.1, metalness: 0.1, depthWrite: false }));
+    const glassMesh = new THREE.Mesh(mergeGeometries(glassGeo), toyMat({ color: 0x9fd8ff, transparent: true, opacity: 0.16, roughness: 0.1, metalness: 0.1, depthWrite: false }));
     glassMesh.renderOrder = 2;
     props.decor(glassMesh);
     // Frame edges + legs (one merged mesh).
@@ -112,7 +113,7 @@ export default {
       }
       for (const z of zs) f.push([new THREE.BoxGeometry(CW + 2 * G + 0.03, 0.03, 0.03), M4(CXm, ROOF + G, z)]);
       for (const x of xs) f.push([new THREE.BoxGeometry(0.03, 0.03, CD + 2 * G + 0.03), M4(x, ROOF + G, CZ)]);
-      props.decor(new THREE.Mesh(mergeGeometries(f), new THREE.MeshStandardMaterial({ color: 0x2b303a, metalness: 0.4, roughness: 0.5 })));
+      props.decor(new THREE.Mesh(mergeGeometries(f), toyMat({ color: 0x2b303a, metalness: 0.4, roughness: 0.5 })));
     }
     const BASKET_X = 0.34;
     const basket = props.basket({ pos: [BASKET_X, FLOOR, CZ], size: [0.22, 0.13, 0.22], color: COLORS.teal });
@@ -141,7 +142,7 @@ export default {
         [new THREE.BoxGeometry(0.03, 0.3, 0.03), M4(A_POS[0] - 0.17, T + 0.15, A_POS[2])],
         [new THREE.BoxGeometry(0.03, 0.3, 0.03), M4(A_POS[0] + 0.17, T + 0.15, A_POS[2])],
         [new THREE.BoxGeometry(0.37, 0.03, 0.03), M4(A_POS[0], T + 0.3, A_POS[2])],
-      ]), new THREE.MeshStandardMaterial({ color: COLORS.orange, emissive: new THREE.Color(COLORS.orange), emissiveIntensity: 0.25, roughness: 0.5 }));
+      ]), toyMat({ color: COLORS.orange, emissive: new THREE.Color(COLORS.orange), emissiveIntensity: 0.25, roughness: 0.5 }));
       props.decor(standA);
       const fB = [];
       for (const [x, y, w, h] of [[0, 0.17, 0.37, 0.03], [0, -0.17, 0.37, 0.03], [0.17, 0, 0.03, 0.37], [-0.17, 0, 0.03, 0.37]]) {
@@ -150,7 +151,7 @@ export default {
       }
       // post holding the frame up from the case floor
       fB.push([new THREE.BoxGeometry(0.03, B_POS[1] - 0.17 - FLOOR + 0.02, 0.03), M4(B_POS[0] - 0.1, (B_POS[1] - 0.12 + FLOOR) / 2, B_POS[2])]);
-      const standB = new THREE.Mesh(mergeGeometries(fB), new THREE.MeshStandardMaterial({ color: COLORS.blue, emissive: new THREE.Color(COLORS.blue), emissiveIntensity: 0.25, roughness: 0.5 }));
+      const standB = new THREE.Mesh(mergeGeometries(fB), toyMat({ color: COLORS.blue, emissive: new THREE.Color(COLORS.blue), emissiveIntensity: 0.25, roughness: 0.5 }));
       props.decor(standB);
       props.label('B', { pos: [B_POS[0] + 0.02, B_POS[1] + 0.22, B_POS[2]], width: 0.06, height: 0.045, color: '#4aa3ff' });
     }

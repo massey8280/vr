@@ -5,9 +5,13 @@ import { GrabSystem, PokeSystem } from './engine/grab.js';
 import { InputModels } from './engine/xr-visuals.js';
 import { Sfx } from './engine/audio.js';
 import { buildWorld } from './game/world.js';
-import { setupEnvironment } from './engine/env.js';
+import { PAL, loadFonts } from './engine/toy.js';
 import { Game } from './game/game.js';
 import { PerfOverlay } from './engine/perf.js';
+
+// Boards and labels are canvases drawn with the vendored display font: have it
+// ready before anything is drawn (resolves either way, see loadFonts()).
+await loadFonts();
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');
@@ -28,8 +32,9 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+// The palette is authored for direct output: no tone mapping (and none of its
+// per-fragment cost). Baked (unlit) and live-lit surfaces then match exactly.
+renderer.toneMapping = THREE.NoToneMapping;
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 // Native per-eye resolution (Quest Pro: ~1800x1920). Fixed foveation at the
@@ -52,10 +57,10 @@ renderer.xr.addEventListener('sessionstart', () => {
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const background = new THREE.Color(0x151a23);
+// The room is a closed box, so the clear colour only shows through the round
+// window's far edges: sky blue. No fog, no environment map (see STYLE.md).
+const background = new THREE.Color(PAL.skyLow);
 scene.background = background;
-scene.fog = new THREE.Fog(0x151a23, 6, 14);
-setupEnvironment(renderer, scene);
 
 // The rig holds the camera and the tracked controllers; moving/rotating the rig is locomotion.
 const rig = new THREE.Group();
@@ -210,7 +215,6 @@ async function startSession(mode) {
     mixedReality = mode === 'immersive-ar';
     world.setMixedReality(mixedReality);
     scene.background = mixedReality ? null : background;
-    scene.fog.far = mixedReality ? 1000 : 14;
     session.addEventListener('end', onSessionEnd);
     await renderer.xr.setSession(session);
     currentSession = session;
@@ -247,7 +251,6 @@ function onSessionEnd() {
   mixedReality = false;
   world.setMixedReality(false);
   scene.background = background;
-  scene.fog.far = 14;
   overlay.classList.remove('hidden');
   camera.position.set(0, 1.6, 0.35);
   physics.requestShadowUpdate();
@@ -442,7 +445,7 @@ if (TEST_MODE) {
 
 // ---------- Test harness (used by automated tests) ----------
 window.__game = {
-  game, physics, grab, poke, xrInput, rig, scene, frameStats, THREE, camera, desktop, renderer,
+  game, physics, grab, poke, xrInput, rig, scene, world, frameStats, THREE, camera, desktop, renderer,
   levels: game.levels,
   load: (i) => game.load(i),
   /** Run the simulation headlessly for `seconds` (no input). */

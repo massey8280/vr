@@ -7,6 +7,7 @@
 // right, so the tall basket stand never cuts through the info panel on the left.
 import * as THREE from 'three';
 import { CANNON, GROUP } from '../../engine/physics.js';
+import { toyMat } from '../../engine/toy.js';
 
 const PIVOT_H = 0.28;  // pivot height above the table
 const LEN = 0.62;      // lever length
@@ -84,7 +85,7 @@ export default {
     props.physics.world.addConstraint(hinge);
     props.constraints.push(hinge);
     // Support (visual only) and axle.
-    const metal = new THREE.MeshStandardMaterial({ color: COLORS.metal, metalness: 0.5, roughness: 0.4 });
+    const metal = toyMat({ color: COLORS.metal, metalness: 0.5, roughness: 0.4 });
     const support = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.07, PIVOT_H - 0.02, 3), metal);
     support.position.set(PIVOT.x, top + (PIVOT_H - 0.02) / 2, z);
     support.rotation.y = Math.PI / 2;
@@ -103,8 +104,8 @@ export default {
     const TRAY_IN = 0.09; // tray spans from the short end to this distance from the pivot
     const TRAY_L = SHORT - TRAY_IN, TRAY_W = 0.2, TRAY_X = -(SHORT + TRAY_IN) / 2, TRAY_TH = 0.14;
     const CUP_TH = 0.12;
-    const red = new THREE.MeshStandardMaterial({ color: COLORS.red, roughness: 0.5 });
-    const yellow = new THREE.MeshStandardMaterial({ color: COLORS.yellow, roughness: 0.5, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.25 });
+    const red = toyMat({ color: COLORS.red, roughness: 0.5 });
+    const yellow = toyMat({ color: COLORS.yellow, roughness: 0.5, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.25 });
     const parts = [
       // [size, offset, material]
       [[0.012, 0.022, 0.1], [CUP_X - 0.05, T + 0.011, 0], red],

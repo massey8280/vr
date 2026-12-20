@@ -1,6 +1,7 @@
 // Bridge building: a button pushes a ball off the left platform; the player has
 // to span the gap with planks (none is long enough alone) resting on a pier block.
 import * as THREE from 'three';
+import { toyMat } from '../../engine/toy.js';
 
 export default {
   id: 'ponte',
@@ -43,13 +44,13 @@ export default {
 
     // Goal pad (visual only)
     const GX0 = 0.47, GX1 = 0.65;
-    const padMat = new THREE.MeshStandardMaterial({ color: 0x555b66, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.15, roughness: 0.4 });
+    const padMat = toyMat({ color: 0x555b66, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.15, roughness: 0.4 });
     const pad = new THREE.Mesh(new THREE.BoxGeometry(GX1 - GX0, 0.002, DEPTH - 0.06), padMat);
     pad.position.set((GX0 + GX1) / 2, H + 0.001, ZB);
     props.decor(pad);
 
     // Track stripe on the start platform (visual only)
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.002, 0.03), new THREE.MeshStandardMaterial({ color: COLORS.white, emissive: new THREE.Color(COLORS.white), emissiveIntensity: 0.2 }));
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.002, 0.03), toyMat({ color: COLORS.white, emissive: new THREE.Color(COLORS.white), emissiveIntensity: 0.2 }));
     stripe.position.set(-0.49, H + 0.001, ZB);
     props.decor(stripe);
 

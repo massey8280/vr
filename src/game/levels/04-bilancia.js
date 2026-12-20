@@ -2,6 +2,7 @@
 // placing weight cubes in the notched pockets on the other side.
 import * as THREE from 'three';
 import { CANNON } from '../../engine/physics.js';
+import { toyMat } from '../../engine/toy.js';
 
 const NOTCH = 0.14;      // distance between notches (m)
 const FIXED_MASS = 5;    // kg, glued on the left side
@@ -33,7 +34,7 @@ export default {
     const pocketZ1 = 0.076;      // front rim centre
     const pocketZ0 = -pocketZ1;  // back rim centre
     const pocketZ = 0;
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.6 });
+    const rimMat = toyMat({ color: 0x8a6a48, roughness: 0.6 });
     const addPart = (size, off) => {
       const [w, h, d] = size;
       body.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)), new CANNON.Vec3(...off));

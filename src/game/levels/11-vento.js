@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { CANNON, GROUP } from '../../engine/physics.js';
 import { fan, toggleButton, mergeGeometries } from '../mechanisms.js';
+import { toyMat } from '../../engine/toy.js';
 
 const R = 0.032; // ball radius
 
@@ -65,7 +66,7 @@ export default {
     // Glass floor (the fans are visible underneath) and side rails.
     part(glassParts, [(G0 + G1) / 2, FLOOR - TH / 2, Z], [G1 - G0, TH, 0.13]);
     for (const s of [-1, 1]) part(glassParts, [(G0 + G1) / 2, FLOOR + 0.02, Z + s * 0.08], [G1 - G0, 0.04, 0.03]);
-    const glassMesh = new THREE.Mesh(mergeGeometries(glassParts), new THREE.MeshStandardMaterial({ color: glassCol, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.4, depthWrite: false }));
+    const glassMesh = new THREE.Mesh(mergeGeometries(glassParts), toyMat({ color: glassCol, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.4, depthWrite: false }));
     glassMesh.receiveShadow = true;
     props.decor(glassMesh);
     steelBox([(H0.x + G0) / 2 + sn * TH / 2, (H0.y + FLOOR) / 2 - cs * TH / 2, Z], [L + 0.01, TH, 0.13], ang);
@@ -76,7 +77,7 @@ export default {
       const top = lx < G0 ? H0.y + (lx - H0.x) * dy / dx - 0.04 : FLOOR - TH;
       legs.push([new THREE.CylinderGeometry(0.012, 0.012, top - T, 8), new THREE.Matrix4().makeTranslation(lx, (T + top) / 2, Z - 0.095)]);
     }
-    const steelMesh = new THREE.Mesh(mergeGeometries([...steelParts, ...legs]), new THREE.MeshStandardMaterial({ color: steel, roughness: 0.5, metalness: 0.3 }));
+    const steelMesh = new THREE.Mesh(mergeGeometries([...steelParts, ...legs]), toyMat({ color: steel, roughness: 0.5, metalness: 0.3 }));
     steelMesh.castShadow = steelMesh.receiveShadow = true;
     props.decor(steelMesh);
 

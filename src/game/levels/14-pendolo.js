@@ -6,6 +6,7 @@
 // thrown touching any domino after the hit spoils the run.
 import * as THREE from 'three';
 import { dominoes, pendulum, mergeGeometries } from '../mechanisms.js';
+import { toyMat } from '../../engine/toy.js';
 
 const Z = -0.58;          // the domino line
 const AX = 0.47;          // pendulum anchor x
@@ -71,7 +72,7 @@ export default {
       box(0.04, 0.04, 0.22, AX, AY + 0.04, (Z + POST_Z) / 2),
       box(0.14, 0.02, 0.14, AX, T + 0.01, POST_Z),
     ];
-    const metal = new THREE.MeshStandardMaterial({ color: 0x3a4152, roughness: 0.5, metalness: 0.4 });
+    const metal = toyMat({ color: 0x3a4152, roughness: 0.5, metalness: 0.4 });
     const gMesh = new THREE.Mesh(mergeGeometries(gallows), metal);
     gMesh.castShadow = gMesh.receiveShadow = true;
     props.decor(gMesh);
@@ -86,7 +87,7 @@ export default {
     }
     props.decor(new THREE.Mesh(mergeGeometries(marks), new THREE.MeshBasicMaterial({ color: 0xe8ecf4, transparent: true, opacity: 0.45, depthWrite: false })));
 
-    const targetMat = new THREE.MeshStandardMaterial({ color: 0x555b66, emissive: new THREE.Color(COLORS.red), emissiveIntensity: 0.25, roughness: 0.4 });
+    const targetMat = toyMat({ color: 0x555b66, emissive: new THREE.Color(COLORS.red), emissiveIntensity: 0.25, roughness: 0.4 });
     const target = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.003, 0.12), targetMat);
     target.position.set(FINAL_X - 0.09, T + 0.0015, Z);
     target.receiveShadow = true;

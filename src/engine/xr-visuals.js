@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ToyMaterial } from './toy.js';
 
 /**
  * Visuals for XR input:
@@ -265,8 +266,20 @@ export class InputModels {
   }
 
   onControllerLoaded(scene) {
+    // The profile models ship PBR materials: swap them for the cheap toy shader
+    // (same texture, no shadows) so controllers cost what everything else costs.
+    const swapped = new Map();
     scene.traverse((o) => {
-      if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; }
+      if (!o.isMesh) return;
+      o.castShadow = false; o.receiveShadow = false;
+      const src = o.material;
+      if (!src || !src.isMeshStandardMaterial) return;
+      let mat = swapped.get(src);
+      if (!mat) {
+        mat = new ToyMaterial({ color: src.color, map: src.map, gloss: 0.3, rim: 0.6, shadow: false, transparent: src.transparent, opacity: src.opacity, side: src.side });
+        swapped.set(src, mat);
+      }
+      o.material = mat;
     });
     const id = this.connectionId;
     const show = () => {

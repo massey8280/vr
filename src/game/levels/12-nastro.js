@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { CANNON } from '../../engine/physics.js';
 import { conveyor, mergeGeometries } from '../mechanisms.js';
+import { toyMat } from '../../engine/toy.js';
 
 const N = 6;
 const NEED = 5; // correctly sorted pieces needed (one mistake allowed)
@@ -52,7 +53,7 @@ export default {
       [new THREE.BoxGeometry(...hoodS), new THREE.Matrix4().makeTranslation(...hoodC)],
       [new THREE.BoxGeometry(0.04, postH, 0.04), new THREE.Matrix4().makeTranslation(HOOD.x1 + DIR * 0.03, T + postH / 2, ZB - 0.1)],
     );
-    const standMesh = new THREE.Mesh(mergeGeometries(standParts), new THREE.MeshStandardMaterial({ color: 0x3a4152, roughness: 0.55, metalness: 0.35 }));
+    const standMesh = new THREE.Mesh(mergeGeometries(standParts), toyMat({ color: 0x3a4152, roughness: 0.55, metalness: 0.35 }));
     standMesh.castShadow = standMesh.receiveShadow = true;
     props.decor(standMesh);
     props.label('Distributore', { pos: [hoodC[0], hoodC[1], ZB + 0.121], width: 0.2, height: 0.05 });

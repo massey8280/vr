@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { CANNON } from '../../engine/physics.js';
 import { GeoBuilder } from '../../engine/geo-builder.js';
+import { toyMat } from '../../engine/toy.js';
 
 const AREA = 0.17;      // side of the marked square (m)
 const TARGET = 0.40;    // tower height above the table (m)
@@ -22,7 +23,7 @@ export default {
     // Marked base on the table (visual only, flush with the surface).
     const pad = new THREE.Mesh(
       new THREE.BoxGeometry(AREA, 0.002, AREA),
-      new THREE.MeshStandardMaterial({ color: 0x6a5f3a, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.3, roughness: 0.7 }),
+      toyMat({ color: 0xffe08a, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.12, roughness: 0.7 }),
     );
     pad.position.set(ax, top + 0.001, az);
     pad.receiveShadow = true;
@@ -38,7 +39,7 @@ export default {
     }
     const rx = ax + AREA / 2 + 0.03;
     gb.add(new THREE.BoxGeometry(0.012, TARGET, 0.012), 0xdddddd, [rx, top + TARGET / 2, az]);
-    for (let k = 1; k < TARGET * 10; k++) gb.add(new THREE.BoxGeometry(0.03, 0.004, 0.014), 0x333333, [rx, top + k * 0.1, az]);
+    for (let k = 1; k < TARGET * 10; k++) gb.add(new THREE.BoxGeometry(0.03, 0.004, 0.014), 0x2c3154, [rx, top + k * 0.1, az]);
     props.decor(gb.build(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75 })));
     props.label('Base della torre', { pos: [ax, top + 0.003, az + AREA / 2 + 0.03], rot: [-Math.PI / 2, 0, 0], width: 0.17, height: 0.035 });
 

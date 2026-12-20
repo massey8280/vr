@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { CANNON } from '../../engine/physics.js';
 import { gravityZone, mergeGeometries } from '../mechanisms.js';
+import { toyMat } from '../../engine/toy.js';
 
 const Y = 1.17;          // height of the ball's flight
 const R = 0.035;         // ball radius
@@ -63,7 +64,7 @@ function mirrorMaterial() {
   ctx.stroke();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshStandardMaterial({ map: tex, metalness: 0.55, roughness: 0.18, emissive: new THREE.Color(0x38d6c9), emissiveIntensity: 0.06 });
+  return toyMat({ map: tex, metalness: 0.55, roughness: 0.18, emissive: new THREE.Color(0x38d6c9), emissiveIntensity: 0.06 });
 }
 
 const box = (w, h, d, x, y, z) => [new THREE.BoxGeometry(w, h, d), new THREE.Matrix4().makeTranslation(x, y, z)];
@@ -118,9 +119,9 @@ export default {
     collider([(gx0 + gx1) / 2, (T + GOAL.y0 - 0.03) / 2, gz], [0.05, GOAL.y0 - 0.03 - T, 0.05]);       // post
     collider([(gx0 + gx1) / 2, T + 0.01, gz], [0.14, 0.02, 0.14]);
 
-    const metal = new THREE.MeshStandardMaterial({ color: 0x3a4152, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
-    const accentMat = new THREE.MeshStandardMaterial({ color: COLORS.teal, roughness: 0.4, metalness: 0.2, emissive: new THREE.Color(COLORS.teal), emissiveIntensity: 0.2 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: COLORS.teal, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.28, depthWrite: false });
+    const metal = toyMat({ color: 0x3a4152, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
+    const accentMat = toyMat({ color: COLORS.teal, roughness: 0.4, metalness: 0.2, emissive: new THREE.Color(COLORS.teal), emissiveIntensity: 0.2 });
+    const glassMat = toyMat({ color: COLORS.teal, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.28, depthWrite: false });
     // Glowing frame around the receiver's mouth.
     const fy = (GOAL.lip + GOAL.y1) / 2, fh = GOAL.y1 - GOAL.lip;
     const frame = mergeGeometries([
@@ -129,8 +130,8 @@ export default {
       box(0.012, 0.012, GOAL.z1 - GOAL.z0, gx0 - 0.004, GOAL.y1, gz),
       box(0.012, 0.012, GOAL.z1 - GOAL.z0, gx0 - 0.004, GOAL.lip, gz),
     ]);
-    const frameMat = new THREE.MeshStandardMaterial({ color: COLORS.yellow, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.5 });
-    const barrierMat = new THREE.MeshStandardMaterial({ color: 0xc0504a, roughness: 0.55, metalness: 0.1 });
+    const frameMat = toyMat({ color: COLORS.yellow, emissive: new THREE.Color(COLORS.yellow), emissiveIntensity: 0.5 });
+    const barrierMat = toyMat({ color: 0xc0504a, roughness: 0.55, metalness: 0.1 });
     for (const [parts, mat, shadow] of [[dark, metal, true], [accent, accentMat, true], [glass, glassMat, false], [barrier, barrierMat, true]]) {
       const m = new THREE.Mesh(mergeGeometries(parts), mat);
       m.castShadow = shadow;

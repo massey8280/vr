@@ -1,4 +1,6 @@
-import { RayBoard, roundRect, drawChip } from './rayui.js';
+import { RayBoard, roundRect, drawChip, card, pill } from './rayui.js';
+import { PAL, UI, font } from '../engine/toy.js';
+import { shade } from '../engine/ui.js';
 import { COLORS } from './props.js';
 import { TABLE } from './world.js';
 
@@ -99,8 +101,8 @@ export class Sandbox {
     });
     const z = TABLE.center.z, d = TABLE.depth;
     // A second bench to the left doubles the work surface.
-    props.solid({ pos: [-1.27, (TABLE.top - 0.04) / 2, z], size: [0.96, TABLE.top - 0.04, d - 0.04], color: 0x2a303c, occluder: true });
-    props.solid({ pos: [-1.27, TABLE.top - 0.02, z], size: [1.0, 0.04, d], color: COLORS.wood });
+    props.solid({ pos: [-1.27, (TABLE.top - 0.04) / 2, z], size: [0.96, TABLE.top - 0.04, d - 0.04], color: PAL.frame, occluder: true });
+    props.solid({ pos: [-1.27, TABLE.top - 0.02, z], size: [1.0, 0.04, d], color: PAL.wood });
     props.label('Laboratorio libero', { pos: [0, TABLE.top + 0.002, z + d / 2 - 0.05], rot: [-Math.PI / 2, 0, 0], width: 0.3, height: 0.05, bg: 'rgba(14,18,28,0.8)' });
   }
 
@@ -171,82 +173,76 @@ export class Sandbox {
   draw() {
     const b = this.board;
     const { ctx, W, H } = b;
-    ctx.clearRect(0, 0, W, H);
-    roundRect(ctx, 4, 4, W - 8, H - 8, 36);
-    ctx.fillStyle = 'rgba(10, 13, 20, 0.95)';
-    ctx.fill();
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = '#38d6c9';
-    ctx.stroke();
+    b.paper(UI.paper, 36);
 
-    const pad = 34;
+    const pad = 36;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 50px system-ui, sans-serif';
-    ctx.fillText('Distributore', pad, pad - 6);
+    ctx.fillStyle = UI.ink;
+    ctx.font = font(700, 54);
+    ctx.fillText('Distributore', pad, pad - 10);
     const n = this.count;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = n >= MAX_OBJECTS ? '#ff8a8a' : '#c9d2e3';
-    ctx.font = '700 38px system-ui, sans-serif';
-    ctx.fillText(`Oggetti: ${n} / ${MAX_OBJECTS}`, W - pad, pad);
-    ctx.textAlign = 'left';
+    const full = n >= MAX_OBJECTS;
+    // Object counter: a pill, red when the bench is full.
+    ctx.font = font(600, 34);
+    const counter = `Oggetti: ${n} / ${MAX_OBJECTS}`;
+    const cwid = ctx.measureText(counter).width + 44;
+    pill(ctx, W - pad - cwid, pad - 8, cwid, 54, full ? UI.redSoft : UI.tealSoft);
+    ctx.fillStyle = full ? UI.red : UI.ink;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(counter, W - pad - cwid + 22, pad + 21);
     if (this.message) {
-      ctx.fillStyle = '#ffd28a';
-      ctx.font = '700 32px system-ui, sans-serif';
-      ctx.fillText(this.message, pad + 330, pad + 6);
+      ctx.fillStyle = UI.orange;
+      ctx.font = font(600, 32);
+      ctx.fillText(this.message, pad + 340, pad + 21);
     }
+    ctx.textBaseline = 'top';
 
     const regions = [];
     const items = SANDBOX_ITEMS;
     const cols = 6;
     const rows = Math.max(1, Math.ceil(items.length / cols));
-    const gap = 14;
+    const gap = 14, lip = 7;
     const top = pad + 66;
-    const ctrlH = 86;
-    const gridBottom = H - pad - ctrlH - 20;
+    const ctrlH = 88;
+    const gridBottom = H - pad - ctrlH - 22;
     const cw = (W - pad * 2 - gap * (cols - 1)) / cols;
-    const ch = (gridBottom - top - gap * (rows - 1)) / rows;
-    const full = n >= MAX_OBJECTS;
+    const ch = (gridBottom - top - (gap + lip) * (rows - 1) - lip) / rows;
     items.forEach((item, i) => {
       const x = pad + (i % cols) * (cw + gap);
-      const y = top + Math.floor(i / cols) * (ch + gap);
-      roundRect(ctx, x, y, cw, ch, 18);
-      ctx.fillStyle = full ? '#1b1f28' : '#232c3e';
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-      ctx.stroke();
-      const iconS = Math.min(ch * 0.42, cw * 0.4);
-      drawIcon(ctx, item.icon, x + cw / 2, y + 12 + iconS / 2 + 4, iconS, hex(item.color ?? COLORS.grey));
-      ctx.fillStyle = full ? '#6b7383' : '#ffffff';
+      const y = top + Math.floor(i / cols) * (ch + gap + lip);
+      card(ctx, x, y, cw, ch, 20, full ? UI.locked : UI.card, lip, full ? '#d5d0dc' : UI.line);
+      const iconS = Math.min(ch * 0.44, cw * 0.42);
+      ctx.globalAlpha = full ? 0.45 : 1;
+      drawIcon(ctx, item.icon, x + cw / 2, y + 14 + iconS / 2 + 4, iconS, hex(item.color ?? COLORS.grey));
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = full ? UI.lockedInk : UI.ink;
       let fs = 27;
-      ctx.font = `700 ${fs}px system-ui, sans-serif`;
-      while (ctx.measureText(item.label).width > cw - 14 && fs > 16) { fs -= 1; ctx.font = `700 ${fs}px system-ui, sans-serif`; }
+      ctx.font = font(600, fs);
+      while (ctx.measureText(item.label).width > cw - 14 && fs > 16) { fs -= 1; ctx.font = font(600, fs); }
       ctx.textAlign = 'center';
-      ctx.fillText(item.label, x + cw / 2, y + ch - fs - 14);
+      ctx.fillText(item.label, x + cw / 2, y + ch - fs - 13);
       ctx.textAlign = 'left';
-      regions.push({ id: 'item', x, y, w: cw, h: ch, data: i, enabled: true, hoverColor: full ? 0x777777 : 0x38d6c9 });
+      regions.push({ id: 'item', x, y, w: cw, h: ch + lip, data: i, enabled: true, r: 20, hoverColor: full ? 0xb9b4c6 : 0xff8c26 });
     });
 
     // Controls row: gravity selector, clear, menu.
     const cy = H - pad - ctrlH;
-    ctx.fillStyle = '#c9d2e3';
-    ctx.font = '700 32px system-ui, sans-serif';
+    ctx.fillStyle = UI.inkSoft;
+    ctx.font = font(600, 32);
     ctx.textBaseline = 'middle';
-    ctx.fillText('Gravità', pad, cy + ctrlH / 2);
+    ctx.fillText('Gravità', pad, cy + ctrlH / 2 - 4);
     ctx.textBaseline = 'top';
-    let x = pad + 150;
-    const gw = 172;
+    let x = pad + 136;
+    const gw = 170;
     for (const p of GRAVITY_PRESETS) {
       const on = p.id === this.gravity;
-      regions.push(drawChip(ctx, { id: 'gravity', data: p.id, x, y: cy, w: gw, h: ctrlH, label: p.label, color: on ? '#2f9a8f' : '#2b3446', font: 36, hoverColor: 0x38d6c9 }));
-      if (on) { ctx.lineWidth = 5; ctx.strokeStyle = '#7ff0e4'; roundRect(ctx, x, cy, gw, ctrlH, ctrlH * 0.28); ctx.stroke(); }
+      regions.push(drawChip(ctx, { id: 'gravity', data: p.id, x, y: cy, w: gw, h: ctrlH, label: p.label, color: on ? UI.teal : '#ffffff', font: 36, hoverColor: 0xff8c26 }));
       x += gw + 12;
     }
     const rest = W - pad - x - 12;
-    regions.push(drawChip(ctx, { id: 'clear', x: x + 12, y: cy, w: rest * 0.52, h: ctrlH, label: 'Svuota', color: '#a8452f', font: 36, hoverColor: 0xff9f43 }));
-    regions.push(drawChip(ctx, { id: 'menu', x: x + 24 + rest * 0.52, y: cy, w: rest * 0.48 - 12, h: ctrlH, label: 'Menu', color: '#3b4a6b', font: 36 }));
+    regions.push(drawChip(ctx, { id: 'clear', x: x + 12, y: cy, w: rest * 0.52, h: ctrlH, label: 'Svuota', color: UI.red, font: 36, hoverColor: 0xffc928 }));
+    regions.push(drawChip(ctx, { id: 'menu', x: x + 24 + rest * 0.52, y: cy, w: rest * 0.48 - 12, h: ctrlH, label: 'Menu', color: UI.blue, font: 36, hoverColor: 0xffc928 }));
 
     b.setRegions(regions);
     b.commit();
@@ -255,8 +251,9 @@ export class Sandbox {
 
 function drawIcon(ctx, icon, cx, cy, s, color) {
   ctx.fillStyle = color;
-  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = shade(color, 0.62);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 5;
   if (icon === 'ball') {
     ctx.beginPath();
     ctx.arc(cx, cy, s * 0.45, 0, Math.PI * 2);

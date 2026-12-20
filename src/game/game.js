@@ -6,6 +6,11 @@ import { RayUI, formatTime } from './rayui.js';
 import { InfoPanel } from './infopanel.js';
 import { LevelMenu } from './menu.js';
 import { Sandbox, GRAVITY_PRESETS } from './sandbox.js';
+import { CONSOLE, deckPoint, makeConsoleDeck } from './console.js';
+import { PAL, UI } from '../engine/toy.js';
+
+/** Cap colour of a console button that does nothing right now. */
+const BTN_OFF = 0xd9dbe6;
 
 const SAVE_KEY = 'laboratorio-gravita-progress-v1';
 const WIN_HOLD = 1.0; // seconds the goal must stay satisfied
@@ -68,7 +73,7 @@ export class Game {
 
     // Lobby board behind the bench.
     this.menu = new LevelMenu();
-    this.menu.mesh.position.set(0, 1.36, -1.2);
+    this.menu.mesh.position.set(0, 1.4, -1.2);
     this.menu.mesh.lookAt(0, 1.5, 0.1);
     this.menu.visible = false;
     this.menu.onSelect = (r) => this.onMenuSelect(r);
@@ -85,20 +90,19 @@ export class Game {
   }
 
   buildConsole() {
-    // A small angled console to the right of the workbench.
-    const ui = this.ui;
-    const cx = TABLE.width / 2 + 0.28, cz = TABLE.center.z + 0.25, topY = 0.95;
-    ui.solid({ pos: [cx, topY / 2, cz], size: [0.34, topY, 0.26], color: 0x2a303c, occluder: true });
-    const tilt = [0.35, -0.5, 0];
-    ui.solid({ pos: [cx, topY + 0.012, cz], rot: tilt, size: [0.36, 0.024, 0.32], color: 0x1d222c });
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...tilt));
-    const mkPos = (dx, dz) => new THREE.Vector3(dx, 0.024, dz).applyQuaternion(q).add(new THREE.Vector3(cx, topY, cz));
-    const r = 0.03, lw = 0.1;
-    this.btnPrev = ui.button({ pos: mkPos(-0.11, -0.085), rot: tilt, label: '◀ Prec.', color: COLORS.blue, radius: r, labelWidth: lw, onPress: () => this.prev() });
-    this.btnReset = ui.button({ pos: mkPos(0, -0.085), rot: tilt, label: '↺ Reset', color: COLORS.orange, radius: r, labelWidth: lw, onPress: () => this.reset() });
-    this.btnNext = ui.button({ pos: mkPos(0.11, -0.085), rot: tilt, label: 'Succ. ▶', color: COLORS.green, radius: r, labelWidth: lw, onPress: () => this.next() });
-    this.btnMenu = ui.button({ pos: mkPos(-0.06, 0.05), rot: tilt, label: 'Menu', color: COLORS.purple, radius: r, labelWidth: lw, onPress: () => this.showMenu() });
-    this.btnHint = ui.button({ pos: mkPos(0.06, 0.05), rot: tilt, label: '? Aiuto', color: COLORS.yellow, radius: r, labelWidth: lw, onPress: () => this.showHint() });
+    // The pedestal to the right of the workbench. Its body is baked into the bench
+    // mesh (world.js / console.js); here: physics, the printed deck and the caps.
+    const ui = this.ui, K = CONSOLE;
+    ui.solid({ pos: [K.x, K.top / 2, K.z], size: [K.w, K.top, K.d], occluder: true, visible: false });
+    ui.solid({ pos: [K.x, K.top + 0.012, K.z], rot: K.tilt, size: K.slab, visible: false });
+    ui.decor(makeConsoleDeck());
+    const handlers = { prev: () => this.prev(), reset: () => this.reset(), next: () => this.next(), menu: () => this.showMenu(), hint: () => this.showHint() };
+    const colors = { prev: COLORS.blue, reset: COLORS.orange, next: COLORS.green, menu: COLORS.purple, hint: COLORS.yellow };
+    const btn = {};
+    for (const b of K.buttons) {
+      btn[b.id] = ui.button({ pos: deckPoint(b.dx, 0, b.dz), rot: K.tilt, color: colors[b.id], radius: K.radius, base: false, onPress: handlers[b.id] });
+    }
+    this.btnPrev = btn.prev; this.btnReset = btn.reset; this.btnNext = btn.next; this.btnMenu = btn.menu; this.btnHint = btn.hint;
     this.btnColors = new Map();
   }
 
@@ -277,11 +281,11 @@ export class Game {
         title: 'Laboratorio libero',
         body: 'Crea oggetti dal distributore dietro al banco, poi afferrali, impilali e lanciali. Prova a cambiare la gravità!',
         status: `Gravità: ${g.label} (${g.note})`,
-        statusColor: '#7ff0e4',
-        accent: '#38d6c9',
+        statusColor: UI.teal,
+        accent: UI.teal,
         chips: [
-          { id: 'clear', label: 'Svuota', color: '#a8452f' },
-          { id: 'menu', label: 'Menu', color: '#3b4a6b' },
+          { id: 'clear', label: 'Svuota', color: UI.red },
+          { id: 'menu', label: 'Menu', color: UI.blue },
         ],
       });
       return;
@@ -305,11 +309,11 @@ export class Game {
         starsNote,
         body,
         status: countdown >= 0 ? `Prossimo esperimento tra ${countdown} s…` : '',
-        statusColor: '#9fb4d6',
-        accent: '#7fe3a8',
+        statusColor: UI.blue,
+        accent: UI.green,
         chips: last
-          ? [{ id: 'retry', label: '↺ Rigioca', color: '#7a4a1e' }, { id: 'menu', label: 'Menu', color: '#3b4a6b' }, { id: 'sandbox', label: 'Lab. libero', color: '#1f6b64' }]
-          : [{ id: 'retry', label: '↺ Rigioca', color: '#7a4a1e' }, { id: 'menu', label: 'Menu', color: '#3b4a6b' }, { id: 'next', label: 'Avanti ▶', color: '#2f8f55' }],
+          ? [{ id: 'retry', label: '↺ Rigioca', color: UI.orange }, { id: 'menu', label: 'Menu', color: UI.blue }, { id: 'sandbox', label: 'Lab. libero', color: UI.teal }]
+          : [{ id: 'retry', label: '↺ Rigioca', color: UI.orange }, { id: 'menu', label: 'Menu', color: UI.blue }, { id: 'next', label: 'Avanti ▶', color: UI.green }],
       });
       return;
     }
@@ -321,12 +325,12 @@ export class Game {
       title: def.title,
       body: goal,
       status: this.notice || st.status || '',
-      statusColor: this.notice ? '#9fb4d6' : st.done ? '#7fe3a8' : '#ffd28a',
+      statusColor: this.notice ? UI.blue : st.done ? UI.green : UI.orange,
       hint,
       hintTitle: this.hintLevel > 1 ? 'Suggerimento in più' : 'Suggerimento',
       chips: [
-        { id: 'hint', label: this.hintLevel === 0 ? 'Suggerimento' : 'Altro aiuto', color: '#7a5a14', enabled: more },
-        { id: 'menu', label: 'Menu', color: '#3b4a6b' },
+        { id: 'hint', label: this.hintLevel === 0 ? 'Suggerimento' : 'Altro aiuto', color: UI.yellow, enabled: more },
+        { id: 'menu', label: 'Menu', color: UI.blue },
       ],
     });
   }
@@ -347,10 +351,10 @@ export class Game {
     if (this.noticeTime > 0) { this.noticeTime -= dt; if (this.noticeTime <= 0) this.notice = ''; }
 
     const inLevel = this.mode === 'level';
-    this.setBtnColor(this.btnNext, inLevel && this.index + 1 < this.levels.length && this.index + 1 <= this.progress.unlocked ? COLORS.green : 0x555b66);
-    this.setBtnColor(this.btnPrev, inLevel && this.index > 0 ? COLORS.blue : 0x555b66);
-    this.setBtnColor(this.btnHint, inLevel && !this.completed ? COLORS.yellow : 0x555b66);
-    this.setBtnColor(this.btnReset, this.mode === 'menu' ? 0x555b66 : COLORS.orange);
+    this.setBtnColor(this.btnNext, inLevel && this.index + 1 < this.levels.length && this.index + 1 <= this.progress.unlocked ? COLORS.green : BTN_OFF);
+    this.setBtnColor(this.btnPrev, inLevel && this.index > 0 ? COLORS.blue : BTN_OFF);
+    this.setBtnColor(this.btnHint, inLevel && !this.completed ? COLORS.yellow : BTN_OFF);
+    this.setBtnColor(this.btnReset, this.mode === 'menu' ? BTN_OFF : COLORS.orange);
 
     if (this.mode === 'sandbox') this.sandbox.update(dt);
     if (inLevel && this.def) {
@@ -376,7 +380,7 @@ export class Game {
   setBtnColor(btn, c) {
     if (this.btnColors.get(btn) === c) return;
     this.btnColors.set(btn, c);
-    btn.setColor(c);
+    btn.setColor(c, c !== BTN_OFF);
   }
 
   complete() {
@@ -487,7 +491,7 @@ class Confetti {
   }
 
   burst(origin) {
-    const palette = [0xff9f43, 0x4aa3ff, 0x4cd47a, 0xff5d5d, 0xa77bff, 0xffd84a].map(c => new THREE.Color(c));
+    const palette = [PAL.orange, PAL.blue, PAL.green, PAL.red, PAL.purple, PAL.yellow, PAL.pink, PAL.teal].map(c => new THREE.Color(c));
     for (let i = 0; i < this.N; i++) {
       this.pos[i * 3] = origin.x; this.pos[i * 3 + 1] = origin.y; this.pos[i * 3 + 2] = origin.z;
       const a = (i / this.N) * Math.PI * 2 * 7.3, up = 1.5 + ((i * 37) % 17) / 8, out = 0.6 + ((i * 13) % 11) / 10;

@@ -1,25 +1,30 @@
 import * as THREE from 'three';
 import { CANNON, GROUP } from '../engine/physics.js';
-import { makeLabel } from '../engine/ui.js';
+import { makeLabel, roundRect, shade } from '../engine/ui.js';
+import { GeoBuilder } from '../engine/geo-builder.js';
+import { PAL, css, font, friendly, toyMat, ToyMaterial, roundedBox, roundedCylinder, domeCap, toyRadius } from '../engine/toy.js';
 
+// Interactive things use the saturated half of the palette (see engine/toy.js).
 export const COLORS = {
-  orange: 0xff9f43,
-  blue: 0x4aa3ff,
-  green: 0x4cd47a,
-  red: 0xff5d5d,
-  purple: 0xa77bff,
-  yellow: 0xffd84a,
-  teal: 0x38d6c9,
-  white: 0xe8ecf4,
-  grey: 0x7d8799,
-  wood: 0xc79a6b,
-  metal: 0x9aa4b5,
+  orange: PAL.orange,
+  blue: PAL.blue,
+  green: PAL.green,
+  red: PAL.red,
+  purple: PAL.purple,
+  yellow: PAL.yellow,
+  teal: PAL.teal,
+  white: PAL.white,
+  grey: PAL.grey,
+  wood: PAL.woodMid,
+  metal: PAL.metal,
 };
 
 const DYN_FILTER = { collisionFilterGroup: GROUP.DYNAMIC, collisionFilterMask: GROUP.STATIC | GROUP.DYNAMIC | GROUP.POKE };
 const STATIC_FILTER = { collisionFilterGroup: GROUP.STATIC, collisionFilterMask: GROUP.DYNAMIC };
 
 const _local = new THREE.Vector3();
+const _c1 = new THREE.Color();
+const WHITE = new THREE.Color(0xffffff);
 
 function vec(p) {
   if (!p) return new THREE.Vector3();
@@ -34,27 +39,64 @@ function quatFrom(rot) {
   return new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0] || 0, rot[1] || 0, rot[2] || 0));
 }
 
-/** Faces textured with a big number, e.g. the mass of a weight cube. */
-function numberedMaterial(color, text) {
+/** How many segments a rounded corner of radius r deserves (close-up toys get more). */
+const cornerSegs = (r) => (r > 0.009 ? 3 : r > 0.0045 ? 2 : 1);
+
+/** Rounded box for a prop; paper-thin slabs stay plain boxes. */
+function toyBox(w, h, d, maxR = 0.014) {
+  if (Math.min(w, h, d) < 0.006) return new THREE.BoxGeometry(w, h, d);
+  const r = toyRadius(w, h, d, maxR);
+  return roundedBox(w, h, d, r, cornerSegs(r));
+}
+
+// Printed faces (the mass on a weight cube): one small texture per colour + text,
+// shared by every cube that shows it and kept for the whole session, so loading
+// a level never re-uploads them.
+const faceCache = new Map();
+function faceTexture(color, text, unit = '') {
+  const key = `${color}|${text}|${unit}`;
+  let tex = faceCache.get(key);
+  if (tex) return tex;
+  const S = 256;
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
+  c.width = c.height = S;
   const ctx = c.getContext('2d');
-  const col = new THREE.Color(color);
-  ctx.fillStyle = '#' + col.getHexString();
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(4, 4, 120, 120);
+  const base = css(color);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, S, S);
+  // Raised lighter panel, like a moulded toy block.
+  roundRect(ctx, 30, 30, S - 60, S - 60, 46);
+  ctx.fillStyle = shade(base, 1.2);
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = shade(base, 0.86);
+  ctx.stroke();
   if (text) {
-    ctx.fillStyle = 'rgba(20,20,30,0.85)';
-    ctx.font = '700 64px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, 64, 68);
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+    const big = unit ? 136 : 150;
+    let size = big;
+    ctx.font = font(700, size);
+    while (ctx.measureText(text).width > S - 96 && size > 40) { size -= 6; ctx.font = font(700, size); }
+    const y = unit ? 152 : S / 2 + size * 0.36;
+    ctx.strokeStyle = shade(base, 0.58);
+    ctx.lineWidth = 20;
+    ctx.strokeText(text, S / 2, y);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, S / 2, y);
+    if (unit) {
+      ctx.font = font(600, 50);
+      ctx.fillStyle = shade(base, 0.5);
+      ctx.fillText(unit, S / 2, 205);
+    }
   }
-  const tex = new THREE.CanvasTexture(c);
+  tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05 });
+  tex.anisotropy = 4;
+  tex.userData.shared = true;
+  faceCache.set(key, tex);
+  return tex;
 }
 
 /**
@@ -101,7 +143,7 @@ export class Props {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         // Textures are freed, but materials are not disposed: three keeps their compiled
         // shader programs, so reloading a level doesn't stall on recompiles.
-        for (const m of mats) { if (m.map) m.map.dispose(); }
+        for (const m of mats) { if (m.map && !m.map.userData.shared) m.map.dispose(); }
       }
     });
     this.scene.remove(this.group);
@@ -145,10 +187,13 @@ export class Props {
   // ---------- Dynamic objects ----------
 
   /** Box. size: [w,h,d] metres. */
-  box({ pos, rot, size = [0.1, 0.1, 0.1], mass = 1, color = COLORS.orange, label = null, grabbable = true, slippery = false, kind = 'box' } = {}) {
+  box({ pos, rot, size = [0.1, 0.1, 0.1], mass = 1, color = COLORS.orange, label = null, unit = '', grabbable = true, slippery = false, kind = 'box' } = {}) {
     const [w, h, d] = size;
-    const mat = label ? numberedMaterial(color, label) : new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    const wooden = kind === 'plank' || kind === 'seesaw';
+    const mat = label
+      ? new ToyMaterial({ map: faceTexture(color, label, unit), gloss: 0.3 })
+      : toyMat({ color, gloss: wooden ? 0.08 : 0.32, raw: true });
+    const mesh = new THREE.Mesh(toyBox(w, h, d), mat);
     const body = new CANNON.Body({ mass, shape: new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)), material: slippery ? this.physics.slippery : this.physics.material, ...DYN_FILTER });
     body.linearDamping = 0.05;
     body.angularDamping = 0.1;
@@ -165,11 +210,23 @@ export class Props {
   weight({ pos, rot, mass = 1, size = null, color = null }) {
     const s = size || 0.08 + 0.02 * Math.cbrt(mass);
     const palette = { 1: COLORS.yellow, 2: COLORS.orange, 3: COLORS.red, 4: COLORS.purple, 5: COLORS.purple };
-    return this.box({ pos, rot, size: [s, s, s], mass, color: color ?? (palette[mass] || COLORS.grey), label: `${mass}`, kind: 'weight' });
+    return this.box({ pos, rot, size: [s, s, s], mass, color: color ?? (palette[mass] || COLORS.grey), label: `${mass}`, unit: 'kg', kind: 'weight' });
   }
 
   ball({ pos, radius = 0.045, mass = 0.3, color = COLORS.blue, grabbable = true, bouncy = false, kind = 'ball' } = {}) {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 24, 16), new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.1 }));
+    // Two-tone toy ball: the light band shows how it spins and rolls. Colours live
+    // in the vertices (material colour stays white) so it is still one draw call.
+    const geo = new THREE.SphereGeometry(radius, 22, 16);
+    {
+      const n = geo.attributes.position.count, col = new Float32Array(n * 3);
+      const body = new THREE.Color(color), band = body.clone().lerp(WHITE, 0.78);
+      for (let i = 0; i < n; i++) {
+        const lat = Math.abs(geo.attributes.position.getY(i)) / radius;
+        (lat < 0.22 ? band : body).toArray(col, i * 3);
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    }
+    const mesh = new THREE.Mesh(geo, new ToyMaterial({ vertexColors: true, gloss: 0.55, emissive: color, emissiveIntensity: 0 }));
     const body = new CANNON.Body({ mass, shape: new CANNON.Sphere(radius), material: this.physics.material, ...DYN_FILTER });
     body.linearDamping = 0.02;
     body.angularDamping = 0.15;
@@ -194,7 +251,7 @@ export class Props {
   }
 
   cylinder({ pos, rot, radius = 0.04, height = 0.12, mass = 0.5, color = COLORS.teal, grabbable = true }) {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 24), new THREE.MeshStandardMaterial({ color, roughness: 0.45 }));
+    const mesh = new THREE.Mesh(roundedCylinder(radius, height, Math.min(0.009, radius * 0.3), 22, 2), toyMat({ color, gloss: 0.4, raw: true }));
     const body = new CANNON.Body({ mass, shape: new CANNON.Cylinder(radius, radius, height, 16), material: this.physics.material, ...DYN_FILTER });
     const p = vec(pos), q = quatFrom(rot);
     body.position.set(p.x, p.y, p.z);
@@ -207,8 +264,8 @@ export class Props {
   /** Static box (walls, ramps, shelves). */
   solid({ pos, rot, size = [0.1, 0.1, 0.1], color = COLORS.metal, opacity = 1, slippery = false, occluder = false, visible = true }) {
     const [w, h, d] = size;
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.2, transparent: opacity < 1, opacity });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    const mat = toyMat({ color, gloss: opacity < 1 ? 0.6 : 0.2, transparent: opacity < 1, opacity });
+    const mesh = new THREE.Mesh(toyBox(w, h, d, 0.012), mat);
     mesh.castShadow = opacity >= 1;
     mesh.receiveShadow = true;
     mesh.visible = visible;
@@ -245,11 +302,12 @@ export class Props {
   plate({ pos, size = [0.16, 0.16], need = 1, color = COLORS.green, label = true, maxMass = Infinity }) {
     const [w, d] = size;
     const p = vec(pos);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.012, d + 0.03), new THREE.MeshStandardMaterial({ color: 0x30343d, roughness: 0.6 }));
+    // White moulded base with a coloured pad: pastel when idle, saturated and glowing when satisfied.
+    const base = new THREE.Mesh(roundedBox(w + 0.03, 0.012, d + 0.03, 0.005, 1), toyMat({ color: PAL.white, gloss: 0.3, raw: true }));
     base.position.set(p.x, p.y + 0.006, p.z);
     base.receiveShadow = true;
-    const padMat = new THREE.MeshStandardMaterial({ color: 0x555b66, emissive: new THREE.Color(color), emissiveIntensity: 0.05, roughness: 0.4 });
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.01, d), padMat);
+    const padMat = new ToyMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 0, gloss: 0.35 });
+    const pad = new THREE.Mesh(roundedBox(w, 0.01, d, 0.004, 1), padMat);
     pad.position.set(p.x, p.y + 0.014, p.z);
     pad.receiveShadow = true;
     this.group.add(base, pad);
@@ -260,7 +318,7 @@ export class Props {
     let tag = null;
     if (label) {
       const txt = maxMass < Infinity && maxMass !== need ? `${need}–${maxMass} kg` : `${need} kg`;
-      tag = this.label(txt, { pos: [p.x, p.y + 0.0205, p.z + d / 2 + 0.035], rot: [-Math.PI / 2, 0, 0], width: 0.11, height: 0.03, bg: 'rgba(14,18,28,0.85)' });
+      tag = this.label(txt, { pos: [p.x, p.y + 0.0205, p.z + d / 2 + 0.04], rot: [-Math.PI / 2, 0, 0], width: 0.11, height: 0.034 });
     }
     const plate = {
       position: new THREE.Vector3(p.x, top, p.z),
@@ -275,6 +333,7 @@ export class Props {
     };
     const props = this;
     const px = p.x, pz = p.z, hw = w / 2 + 0.02, hd = d / 2 + 0.02;
+    let shown = -1, shownHex = -1;
     this.updaters.push(() => {
       // No per-frame allocations: plate.objects is reused (cleared and refilled).
       let load = 0;
@@ -294,7 +353,14 @@ export class Props {
       plate.load = Math.round(load * 100) / 100;
       const was = plate.active;
       plate.active = load + 1e-6 >= need && load <= maxMass + 1e-6;
-      padMat.emissiveIntensity = plate.active ? 0.9 : (load > 0 ? 0.25 : 0.05);
+      // Pad colour follows its emissive colour (levels may change it, e.g. red = too heavy).
+      const state = plate.active ? 2 : (load > 0 ? 1 : 0);
+      const hex = padMat.emissive.getHex();
+      if (state !== shown || hex !== shownHex) {
+        shown = state; shownHex = hex;
+        padMat.color.copy(padMat.emissive).lerp(WHITE, state === 2 ? 0 : state === 1 ? 0.22 : 0.42);
+        padMat.emissiveIntensity = state === 2 ? 0.55 : state === 1 ? 0.12 : 0;
+      }
       const padY = p.y + (load > 0 ? 0.011 : 0.014);
       if (pad.position.y !== padY) {
         pad.position.y = padY;
@@ -317,7 +383,10 @@ export class Props {
     const group = new THREE.Group();
     group.position.copy(p);
     group.quaternion.copy(q);
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.2, emissive: new THREE.Color(color), emissiveIntensity: 0.08 });
+    // One merged, vertex-coloured mesh: rounded walls in the basket colour and a
+    // fat white rim, like a toy crate. Material colour stays white; emissive glows
+    // in the basket colour when something is inside.
+    const mat = new ToyMaterial({ vertexColors: true, gloss: 0.3, emissive: new THREE.Color(color), emissiveIntensity: 0.04 });
     // [visual size, visual offset, physics size, physics offset]; physics walls are
     // thicker (extended outward/downward) so fast balls can't tunnel through.
     const T = 0.04;
@@ -328,17 +397,24 @@ export class Props {
       [[w, h, wall], [0, wall + h / 2, -(d / 2 + wall / 2)], [w, h, wall + T], [0, wall + h / 2, -(d / 2 + (wall + T) / 2)]],
       [[w, h, wall], [0, wall + h / 2, (d / 2 + wall / 2)], [w, h, wall + T], [0, wall + h / 2, (d / 2 + (wall + T) / 2)]],
     ];
-    for (const [s, o, ps, po] of parts) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(...s), mat);
-      m.position.set(...o);
-      m.castShadow = m.receiveShadow = true;
-      group.add(m);
-      const body = new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(ps[0] / 2, ps[1] / 2, ps[2] / 2)), material: this.physics.material, ...STATIC_FILTER });
+    const gb = new GeoBuilder();
+    const body = friendly(color);
+    const rimT = wall + 0.01, rimY = wall + h - rimT * 0.3;
+    for (const [sz, o, ps, po] of parts) {
+      gb.add(roundedBox(sz[0], sz[1], sz[2], wall * 0.42, 1), body, o);
+      const cb = new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(ps[0] / 2, ps[1] / 2, ps[2] / 2)), material: this.physics.material, ...STATIC_FILTER });
       const wp = new THREE.Vector3(...po).applyQuaternion(q).add(p);
-      body.position.set(wp.x, wp.y, wp.z);
-      body.quaternion.set(q.x, q.y, q.z, q.w);
-      this.addBody(body, null);
+      cb.position.set(wp.x, wp.y, wp.z);
+      cb.quaternion.set(q.x, q.y, q.z, q.w);
+      this.addBody(cb, null);
     }
+    for (const sgn of [-1, 1]) {
+      gb.add(roundedBox(rimT, rimT, d + 2 * wall + 0.01, rimT * 0.45, 2), PAL.white, [sgn * (w / 2 + wall / 2), rimY, 0]);
+      gb.add(roundedBox(w + 2 * wall + 0.01, rimT, rimT, rimT * 0.45, 2), PAL.white, [0, rimY, sgn * (d / 2 + wall / 2)]);
+    }
+    const shell = gb.build(mat, 'basket');
+    shell.castShadow = shell.receiveShadow = true;
+    group.add(shell);
     this.group.add(group);
     const inv = q.clone().invert();
     const basket = {
@@ -365,7 +441,7 @@ export class Props {
       }
       if (contents.length > basket.count && props.sfx) props.sfx.goal();
       basket.count = contents.length;
-      mat.emissiveIntensity = contents.length ? 0.45 : 0.08;
+      mat.emissiveIntensity = contents.length ? 0.4 : 0.04;
     });
     return basket;
   }
@@ -374,27 +450,34 @@ export class Props {
    * Physical push button. Pressed by a fingertip / controller tip or a mouse click.
    * onPress() fires once per press.
    */
-  button({ pos, rot = [0, 0, 0], label = '', color = COLORS.red, radius = 0.035, onPress = () => {}, labelWidth = 0.16 }) {
+  button({ pos, rot = [0, 0, 0], label = '', color = COLORS.red, radius = 0.035, onPress = () => {}, labelWidth = 0.16, base: withBase = true }) {
     const group = new THREE.Group();
     group.position.copy(vec(pos));
     group.quaternion.copy(quatFrom(rot));
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.35, radius * 1.45, 0.02, 28), new THREE.MeshStandardMaterial({ color: 0x2b303a, roughness: 0.5 }));
-    base.position.y = 0.01;
-    const capMat = new THREE.MeshStandardMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 0.25, roughness: 0.35 });
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.025, 28), capMat);
+    // Big mushroom button: white collar, glossy domed cap that glows a little.
+    if (withBase) {
+      const base = new THREE.Mesh(roundedCylinder(radius * 1.45, 0.02, 0.008, 18, 2), toyMat({ color: PAL.white, gloss: 0.3, raw: true }));
+      base.position.y = 0.01;
+      base.castShadow = true; // the cap moves when pressed: no shadow (shadows update on demand)
+      group.add(base);
+    }
+    const capMat = new ToyMaterial({ color, emissive: new THREE.Color(color), emissiveIntensity: 0.16, gloss: 0.7 });
+    const capGeo = domeCap(radius, 0.025, 18, 4);
+    capGeo.translate(0, -0.0125, 0);
+    const cap = new THREE.Mesh(capGeo, capMat);
     cap.position.y = 0.032;
-    base.castShadow = true; // the cap moves when pressed: no shadow (shadows update on demand)
-    group.add(base, cap);
+    group.add(cap);
     if (label) {
-      const l = makeLabel(label, { width: labelWidth, height: 0.035, bg: 'rgba(14,18,28,0.85)' });
+      const l = makeLabel(label, { width: labelWidth, height: 0.036, bg: 'rgba(14,18,28,0.85)' });
       l.rotation.x = -Math.PI / 2;
-      l.position.set(0, 0.021, radius * 1.45 + 0.025);
+      l.position.set(0, 0.0215, radius * 1.45 + 0.027);
       group.add(l);
     }
     this.group.add(group);
     const btn = {
       group, cap, radius, onPress, pressed: false, cooldown: 0, enabled: true,
-      setColor(c) { capMat.color.setHex(c); capMat.emissive.setHex(c); },
+      /** glow = false for a switched-off look (disabled console buttons). */
+      setColor(c, glow = true) { capMat.color.setHex(c); capMat.emissive.setHex(c); capMat.emissiveIntensity = glow ? 0.16 : 0; },
       press() {
         if (!btn.enabled || btn.cooldown > 0) return;
         btn.cooldown = 0.35;
@@ -414,9 +497,20 @@ export class Props {
   seesaw({ pos, length = 0.8, width = 0.14, mass = 0.6, color = COLORS.wood, axis = 'z', damping = 0.3, limit = 0.35, baseY = 0.8 }) {
     const p = vec(pos); // pivot point
     const pivotH = Math.max(0.04, p.y - 0.012 - baseY);
-    const pivotMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.06, pivotH, 3), new THREE.MeshStandardMaterial({ color: COLORS.metal, metalness: 0.5, roughness: 0.4 }));
-    pivotMesh.position.set(p.x, baseY + pivotH / 2, p.z);
-    if (axis === 'z') pivotMesh.rotation.y = Math.PI / 2;
+    // Chunky rounded wedge under the plank.
+    const tri = new THREE.Shape();
+    const bw = Math.max(0.07, pivotH * 0.75), tr = 0.012;
+    tri.moveTo(-bw, 0);
+    tri.lineTo(bw, 0);
+    tri.lineTo(tr, pivotH - 0.004);
+    tri.quadraticCurveTo(0, pivotH + 0.004, -tr, pivotH - 0.004);
+    tri.closePath();
+    const depth = width * 0.86;
+    const wedge = new THREE.ExtrudeGeometry(tri, { depth: depth - 0.016, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2, curveSegments: 6 });
+    wedge.translate(0, 0, -(depth - 0.016) / 2);
+    const pivotMesh = new THREE.Mesh(wedge, toyMat({ color: PAL.frame, gloss: 0.35, raw: true }));
+    pivotMesh.position.set(p.x, baseY, p.z);
+    if (axis !== 'z') pivotMesh.rotation.y = Math.PI / 2;
     pivotMesh.castShadow = true;
     this.group.add(pivotMesh);
 
@@ -463,17 +557,22 @@ export class Props {
   heightGoal({ pos, height, size = [0.3, 0.3], color = COLORS.yellow }) {
     const p = vec(pos);
     const [w, d] = size;
-    const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(w, 0.002, d));
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
-    const line = new THREE.LineSegments(geo, mat);
+    // A chunky frame at the target height with a faint sheet inside (one mesh,
+    // vertex alpha), plus a barely-there column down to the base.
+    const gb = new GeoBuilder({ alpha: true });
+    const t = 0.007;
+    for (const sgn of [-1, 1]) {
+      gb.add(new THREE.BoxGeometry(w + t, t, t), 0xffffff, [0, 0, sgn * d / 2], null, null, { alpha: 0.95 });
+      gb.add(new THREE.BoxGeometry(t, t, d - t), 0xffffff, [sgn * w / 2, 0, 0], null, null, { alpha: 0.95 });
+    }
+    gb.add(new THREE.PlaneGeometry(w, d), 0xffffff, null, [-Math.PI / 2, 0, 0], null, { alpha: 0.16 });
+    const mat = new THREE.MeshBasicMaterial({ color, vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    const line = gb.build(mat, 'heightGoal');
+    line.matrixAutoUpdate = true;
     line.position.set(p.x, height, p.z);
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
-    plane.rotation.x = -Math.PI / 2;
-    plane.position.set(p.x, height, p.z);
-    // Column guide
-    const column = new THREE.Mesh(new THREE.BoxGeometry(w, height - p.y, d), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.04, depthWrite: false }));
+    const column = new THREE.Mesh(new THREE.BoxGeometry(w, height - p.y, d), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.05, depthWrite: false, toneMapped: false }));
     column.position.set(p.x, (height + p.y) / 2, p.z);
-    this.group.add(line, plane, column);
+    this.group.add(line, column);
     const goal = { reached: false, best: p.y, height };
     const props = this;
     let shownReached = null;
@@ -495,7 +594,6 @@ export class Props {
       if (shownReached !== goal.reached) {
         shownReached = goal.reached;
         mat.color.setHex(goal.reached ? COLORS.green : color);
-        plane.material.color.setHex(goal.reached ? COLORS.green : color);
       }
     });
     return goal;

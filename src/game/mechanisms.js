@@ -19,6 +19,7 @@
 import * as THREE from 'three';
 import { CANNON, GROUP } from '../engine/physics.js';
 import { COLORS } from './props.js';
+import { toyMat } from '../engine/toy.js';
 
 const STATIC_FILTER = { collisionFilterGroup: GROUP.STATIC, collisionFilterMask: GROUP.DYNAMIC };
 
@@ -159,7 +160,7 @@ const mat4 = (x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 
   new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
 
 function stdMat(color, { emissive = 0, roughness = 0.5, metalness = 0.15, flat = true } = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: flat, emissive: new THREE.Color(color), emissiveIntensity: emissive });
+  return toyMat({ color, roughness, metalness, flatShading: flat, emissive: new THREE.Color(color), emissiveIntensity: emissive });
 }
 
 function glowMat(color, opacity = 0.6) {
@@ -572,7 +573,7 @@ export function conveyor(props, { pos, yaw = 0, tilt = 0, length = 0.6, width = 
   const tex = beltTexture(color);
   const tile = Math.min(width, 0.12);
   tex.repeat.set(length / tile, 1);
-  const beltMat = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.25, roughness: 0.8 });
+  const beltMat = toyMat({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.25, roughness: 0.8 });
   const belt = new THREE.Mesh(new THREE.BoxGeometry(length, 0.006, width), beltMat);
   belt.position.y = H - 0.003;
   belt.receiveShadow = true;

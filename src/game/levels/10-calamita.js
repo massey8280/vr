@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { GROUP } from '../../engine/physics.js';
 import { magnet, lever, setMagnetic, mergeGeometries } from '../mechanisms.js';
+import { toyMat } from '../../engine/toy.js';
 
 const CASE_X = -0.22, CASE_Z = -0.76;
 const IN = 0.15;          // inner width/depth of the case
@@ -36,7 +37,7 @@ function keyMaterial() {
   g.fillRect(76, 68, 8, 11);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.3, metalness: 0.6 });
+  return toyMat({ map: tex, roughness: 0.3, metalness: 0.6 });
 }
 
 export default {
@@ -49,7 +50,7 @@ export default {
   setup({ props, TABLE, COLORS }) {
     const T = TABLE.top;
     const H = IN / 2 + WALL / 2; // wall centre offset from the case centre
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.22, depthWrite: false });
+    const glassMat = toyMat({ color: 0xbfe6ff, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.22, depthWrite: false });
 
     // ---------- Glass case: invisible colliders + one merged glass mesh ----------
     const parts = [
@@ -73,7 +74,7 @@ export default {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) frameParts.push([new THREE.BoxGeometry(0.016, ROOF_Y + WALL, 0.016), new THREE.Matrix4().makeTranslation(CASE_X + sx * (H + WALL / 2), fy, CASE_Z + sz * (H + WALL / 2))]);
     frameParts.push([new THREE.BoxGeometry(0.012, 0.012, IN + 2 * WALL), new THREE.Matrix4().makeTranslation(CASE_X + H + WALL / 2, T + WINDOW_Y, CASE_Z)]);
     frameParts.push([new THREE.BoxGeometry(IN + 2 * WALL + 0.03, 0.01, IN + 2 * WALL + 0.03), new THREE.Matrix4().makeTranslation(CASE_X, T + 0.005, CASE_Z)]);
-    const frame = new THREE.Mesh(mergeGeometries(frameParts), new THREE.MeshStandardMaterial({ color: 0x2b303a, roughness: 0.5, metalness: 0.4 }));
+    const frame = new THREE.Mesh(mergeGeometries(frameParts), toyMat({ color: 0x2b303a, roughness: 0.5, metalness: 0.4 }));
     frame.castShadow = true;
     props.decor(frame);
 
@@ -118,7 +119,7 @@ export default {
       [new THREE.BoxGeometry(0.035, 0.035, 0.12), new THREE.Matrix4().makeTranslation(gx + 0.13, gTop, CASE_Z - 0.05)],
       [new THREE.BoxGeometry(0.16, 0.03, 0.03), new THREE.Matrix4().makeTranslation(gx + 0.06, gTop, CASE_Z)],
       [new THREE.BoxGeometry(0.1, 0.012, 0.1), new THREE.Matrix4().makeTranslation(gx + 0.13, T + 0.006, CASE_Z - 0.1)],
-    ]), new THREE.MeshStandardMaterial({ color: 0x3a4152, roughness: 0.5, metalness: 0.3 }));
+    ]), toyMat({ color: 0x3a4152, roughness: 0.5, metalness: 0.3 }));
     gantry.castShadow = true;
     props.decor(gantry);
 

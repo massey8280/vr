@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InputModels, Pointer, HAND_JOINTS } from './xr-visuals.js';
+import { PAL, ToyMaterial } from './toy.js';
 
 // ---------- Hand tracking tuning ----------
 // Pinch: distance between the thumb-tip and index-tip joints, with a wide
@@ -305,8 +306,8 @@ export class XRInput {
 
     // Fallback controller visual (shown until/unless the real model is ready).
     const ctrlVisual = new THREE.Group();
-    const bodyMat = new THREE.MeshLambertMaterial({ color: 0x2a2f3a });
-    const accentMat = new THREE.MeshLambertMaterial({ color: 0xffb347, emissive: 0x553300 });
+    const bodyMat = new ToyMaterial({ color: PAL.white, gloss: 0.35, shadow: false });
+    const accentMat = new ToyMaterial({ color: PAL.orange, emissive: PAL.orange, emissiveIntensity: 0.2, gloss: 0.4, shadow: false });
     const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.019, 0.1, 16), bodyMat);
     handle.rotation.x = -Math.PI / 2 + 0.35;
     handle.position.set(0, -0.01, 0.03);
@@ -322,7 +323,7 @@ export class XRInput {
     // Fallback hand visual: instanced spheres for joints (one draw call).
     const jointMesh = new THREE.InstancedMesh(
       new THREE.SphereGeometry(1, 10, 8),
-      new THREE.MeshLambertMaterial({ color: 0xf0d6c2, emissive: 0x201510 }),
+      new ToyMaterial({ color: PAL.white, gloss: 0.2, shadow: false }),
       HAND_JOINTS.length,
     );
     jointMesh.frustumCulled = false;
