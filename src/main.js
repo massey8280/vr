@@ -79,7 +79,7 @@ grab.on('grab', () => sfx.grab());
 grab.on('release', () => sfx.release());
 
 const startLevel = Math.min(Number(params.get('level') || 0), game.levels.length - 1);
-game.load(Number.isFinite(startLevel) ? startLevel : 0);
+if (params.has('level') || TEST_MODE) game.load(Number.isFinite(startLevel) ? startLevel : 0); else game.showMenu();
 
 // ---------- Locomotion (controllers) ----------
 const loco = { snapReady: { left: true, right: true } };
